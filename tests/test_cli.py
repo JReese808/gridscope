@@ -1,6 +1,7 @@
 """Command-line interface: `gridsim check` and `gridsim solve` (Design.md chunk 8)."""
 
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def test_solve_t3_prints_tables_and_totals(case_db, capsys):
     out = capsys.readouterr().out
     result = solve(load_project(path))
     assert out.splitlines()[0].startswith("Converged in")
+    assert f"max mismatch {result.max_mismatch_mw:.2e} MW at bus" in out  # scientific notation
     for header in ["V (pu)", "V (kV)", "angle (deg)", "P from (MW)", "Q from (MVAr)",
                    "P to (MW)", "Q to (MVAr)", "loss (MW)", "I from (A)", "I to (A)",
                    "loading (%)", "P (MW)", "Q (MVAr)"]:
@@ -114,6 +116,7 @@ def test_solve_t4_not_converged(case_db, tmp_path, capsys):
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.strip()]
     assert lines[0].startswith("NOT CONVERGED")
+    assert re.search(r"max mismatch \d\.\d{2}e[+-]\d{2} MW at bus b\d", out)
     assert "unreliable" in out
     assert "Totals" not in out
     assert "generation" not in rows(out)

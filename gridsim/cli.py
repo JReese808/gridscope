@@ -110,7 +110,7 @@ def _print_issues(issues: list[Issue]) -> None:
 
 
 def _print_result(r: Result) -> None:
-    mismatch = f"max mismatch {r.max_mismatch_mw:.3f} MW at bus {r.worst_mismatch_bus}"
+    mismatch = f"max mismatch {r.max_mismatch_mw:.2e} MW at bus {r.worst_mismatch_bus}"
     if r.converged:
         print(f"Converged in {r.iterations} iterations; {mismatch}.")
     else:
