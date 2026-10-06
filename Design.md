@@ -437,9 +437,9 @@ A test helper, `tests/reference/to_pandapower.py`, builds the same grid in panda
 | Other generator | `create_gen(p_mw, vm_pu)` | — |
 | Load | `create_load(p_mw, q_mvar)` | Q from the power factor |
 | Line | `create_line_from_parameters(length_km, r_ohm_per_km, x_ohm_per_km, c_nf_per_km=0, max_i_ka=99)` | No line charging |
-| Transformer | `create_transformer_from_parameters(sn_mva, vn_hv_kv, vn_lv_kv, vk_percent=z_pct, vkr_percent=z_pct/√(1+x_r²), pfe_kw=0, i0_percent=0)` | Tap: `tap_side="lv"`, `tap_neutral=0`, `tap_pos=1`, `tap_step_percent=(tap−1)×100` |
+| Transformer | `create_transformer_from_parameters(sn_mva, vn_hv_kv, vn_lv_kv, vk_percent=z_pct, vkr_percent=z_pct/√(1+x_r²), pfe_kw=0, i0_percent=0)` | Tap: `tap_side="hv"`, `tap_neutral=0`, `tap_pos=1`, `tap_step_percent=(1/tap−1)×100`, `tap_changer_type="Ratio"` |
 
-Run pandapower with `runpp(net, trafo_model="pi", tolerance_mva=1e-9)`. For transformers with tap ≠ 1.0, compare against the hand-derived Ybus as well, in case pandapower refers impedance across the tap differently.
+Run pandapower with `runpp(net, trafo_model="pi", tolerance_mva=1e-9)`. The section 6.2 model keeps the series impedance fixed in per-unit on the LV side of the ideal ratio, which is a tap on the HV winding. A pandapower HV-side tap changes only the ratio and matches it exactly. An LV-side tap (`tap_side="lv"`, step (tap−1)×100) gives the same no-load ratio but also scales r and x by tap², because pandapower refers %Z to the tapped voltage. pandapower ignores a tap unless `tap_changer_type` is set. Tap cases are also checked against a closed-form two-bus solution, independent of pandapower.
 
 A script, `tests/reference/generate_expected.py`, writes expected results to `tests/cases/*.expected.json` (expected results stay JSON so they are easy to diff and review). Normal test runs compare against those files, so pandapower is needed only to regenerate them.
 

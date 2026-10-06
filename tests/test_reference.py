@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from gridsim.api import Project, SolveOptions, solve
+from gridsim.api import SolveOptions, solve
 
 CASES_DIR = Path(__file__).parent / "cases"
 CASES = sorted([p.stem for p in CASES_DIR.glob("*.sql")] + ["t4"])
@@ -19,19 +19,6 @@ OPTIONS = SolveOptions(tolerance_mw=1e-6, max_iterations=50)
 # Section 8 tolerances, per result field.
 TOLERANCE = {"v_pu": 1e-4, "angle_deg": 0.01, "p_from_mw": 0.01, "q_from_mvar": 0.01,
              "p_to_mw": 0.01, "q_to_mvar": 0.01, "p_mw": 0.01, "q_mvar": 0.01}
-
-
-def as_pandapower_models_it(project: Project) -> Project:
-    """The grid pandapower solves for `project` under the section 8.3 converter.
-
-    Its LV-side tap also scales the transformer's series impedance by tap^2, which our section
-    6.2 model does not (tests/reference/CLAUDE.md), so z_pct x tap^2 makes the two models
-    identical. With tap 1.0 this changes nothing.
-    """
-    project = project.model_copy(deep=True)
-    for tr in project.transformers:
-        tr.z_pct *= tr.tap**2
-    return project
 
 
 def assert_matches(label, result, expected):
@@ -53,7 +40,7 @@ def assert_matches(label, result, expected):
 @pytest.mark.parametrize("case", CASES)
 def test_matches_pandapower(load_case, case):
     expected = json.loads((CASES_DIR / f"{case}.expected.json").read_text())
-    result = solve(as_pandapower_models_it(load_case(case)), OPTIONS)
+    result = solve(load_case(case), OPTIONS)
     if not expected["converged"]:
         # pandapower cannot solve it either (T4): a clean failure with the mismatch reported.
         assert not result.converged, f"{case}: converged, but pandapower does not"

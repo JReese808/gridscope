@@ -16,8 +16,7 @@ script after `gridsim.io.SCHEMA_SQL` into a temporary `.db` (see `case_db` / `lo
 
 `<case>.expected.json` holds pandapower's results for each script, plus `t4.expected.json`
 (`{"converged": false}`). `tests/test_reference.py` compares against them. Never edit them by
-hand: regenerate them as described in `tests/reference/CLAUDE.md`. For the tap cases they are
-pandapower's tap convention, which differs from ours (see that file).
+hand: regenerate them as described in `tests/reference/CLAUDE.md`.
 
 Lives here: case scripts and their `*.expected.json` results.
 Does not live here: `.db` files (never committed) or test code.

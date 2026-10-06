@@ -28,34 +28,20 @@ pandapower cannot solve is stored as `{"converged": false}` (T4). Expected files
 `v_pu` and `angle_deg`, branch end P and Q (from = line `from_bus` / transformer HV side), and
 generator P and Q, for in-service elements, keyed by our ids, rounded to 1e-9, sorted keys.
 
-## Transformer tap convention: ours vs pandapower
+## Transformer tap mapping
 
-They differ when tap != 1.0. Both put the ideal ratio on the HV side (no-load V_lv = tap x
-V_hv in both, so the section 8.1 no-load test cannot tell them apart), but:
+Our model (Design.md 6.2) puts the ideal ratio on the HV side with the series impedance z fixed
+in pu on the LV side of it: Y_ff = a^2 y, Y_tt = y, Y_ft = Y_tf = -a y. Physically that is a
+tap on the HV winding. The converter therefore uses an HV-side tap,
+`tap_side="hv"`, `tap_step_percent=(1/tap - 1) x 100`, which changes only pandapower's ratio
+and matches our model exactly (about 1e-15 on t2_tap).
 
-- Ours (Design.md 6.2): the series impedance z is fixed in pu and sits on the LV side of the
-  ratio: Y_ff = a^2 y, Y_tt = y, Y_ft = Y_tf = -a y.
-- pandapower with the 8.3 mapping (`tap_side="lv"`, `tap_step_percent=(tap-1)x100`) raises
-  the transformer's LV rated voltage to vn_lv x tap. That gives the same ratio (1/tap in
-  MATPOWER terms), but %Z is also referred to the tapped voltage, so r and x are multiplied by
-  tap^2 (`pandapower/build_branch.py`, `_calc_r_x_from_dataframe`: `tap_lv =
-  (vn_trafo_lv / vn_lv)^2`; its docstring says an LV-side tap adapts "tap, x, r"). In effect,
-  pandapower keeps z on the HV side of the ratio.
+Do not switch to an LV-side tap (`tap_side="lv"`, `tap_step_percent=(tap - 1) x 100`). It gives
+the same no-load ratio, so the section 8.1 no-load test cannot tell them apart, but pandapower
+also refers %Z to the tapped LV voltage and multiplies r and x by tap^2
+(`pandapower/build_branch.py`, `_calc_r_x_from_dataframe`). On t2_tap at tap 1.05 that moves b4
+by 2.5e-3 pu, 25x the tolerance.
 
-Evidence (t2_tap, tap 1.05): pandapower's branch is r = 0.0055056, x = 0.1101124 pu, ratio
-0.952381. Ours is 0.0049938 + j0.0998752, i.e. pandapower's divided by 1.05^2. Compared as-is,
-b4 differs by 2.5e-3 pu (25x the tolerance) and flows by up to 0.22 MVAr. With our z_pct x
-tap^2, they agree to about 1e-15. A HV-side tap with `tap_step_percent=(1/tap-1)x100` changes
-only the ratio and matches our model exactly; it is not used, because 8.3 specifies `"lv"`.
-
-How the tests deal with it:
-
-- Tap-case expected files are pandapower's own results under the 8.3 mapping.
-  `test_reference.py` compares them with our solve of the project with every `z_pct x tap^2`
-  (`as_pandapower_models_it`), which does nothing at tap 1.0.
-- Our own tap model is checked against a closed-form solution of `tap_2bus.sql`
-  (`test_tap_2bus_matches_closed_form_solution`), independent of pandapower.
-- T5 grids keep tap 1.0.
-
-Also: pandapower 3 ignores a tap unless `tap_changer_type` is set, so the converter passes
-`"Ratio"`.
+pandapower 3 ignores a tap unless `tap_changer_type` is set, so the converter passes `"Ratio"`.
+Our tap model is also checked against a closed-form solution of `tap_2bus.sql`
+(`test_tap_2bus_matches_closed_form_solution`), independent of pandapower. T5 grids keep tap 1.0.
