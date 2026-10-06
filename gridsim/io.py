@@ -3,8 +3,12 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gridsim.model import Project
+
+if TYPE_CHECKING:  # io depends only on model at run time (Design.md section 4)
+    from gridsim.results import Result
 
 SCHEMA_VERSION = 1  # stored as PRAGMA user_version; bump when the file format changes
 
@@ -79,6 +83,11 @@ def save_project(project: Project, path: str | Path) -> None:
             for table, field in _COMPONENT_TABLES.items():
                 for seq, item in enumerate(getattr(project, field), start=1):
                     _insert(conn, table, {"seq": seq, **item.model_dump()})
+
+
+def save_result(result: "Result", path: str | Path) -> None:
+    """Write a solve result as JSON (Design.md 7.3), unrounded, even when not converged."""
+    Path(path).write_text(result.model_dump_json(indent=2), encoding="utf-8")
 
 
 def _read_rows(conn: sqlite3.Connection, table: str, key: str) -> list[dict]:
