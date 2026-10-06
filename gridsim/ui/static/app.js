@@ -1,27 +1,40 @@
 // gridsim editor: holds the whole project in memory and saves it with PUT /api/project.
 // Columns, field types, and new-row defaults come from the pydantic schema (/api/schema).
-// Every edit goes through edit() or markDirty(); markDirty() also clears #results (chunk 9b).
+// Every edit goes through edit() or markDirty(); markDirty() also clears the results of the last
+// Solve (#results), so stale numbers never show.
 "use strict";
 
 const ID_PREFIX = { buses: "b", generators: "g", loads: "l", lines: "ln", transformers: "t" };
 const BUS_REFS = new Set(["bus", "from_bus", "to_bus", "hv_bus", "lv_bus"]);
 const HIDDEN = new Set(["x", "y"]); // bus canvas position: not shown, but kept when saving
 // Units by field-name suffix; the first match wins, so _ohm_per_km comes before _km.
+// _mvar, _deg and _a only occur in results.
 const UNIT_SUFFIXES = [
-  ["_ohm_per_km", "Ω/km"], ["_km", "km"], ["_kv", "kV"], ["_mw", "MW"],
-  ["_mva", "MVA"], ["_pu", "pu"], ["_pct", "%"],
+  ["_ohm_per_km", "Ω/km"], ["_km", "km"], ["_kv", "kV"], ["_mw", "MW"], ["_mvar", "MVAr"],
+  ["_mva", "MVA"], ["_pu", "pu"], ["_pct", "%"], ["_deg", "deg"], ["_a", "A"],
 ];
 const OTHER_UNITS = {
   power_factor: "ratio", x_r: "ratio", tap: "ratio", tap_min: "ratio", tap_max: "ratio",
   max_iterations: "count",
 };
+// Decimals for result numbers by unit, shared with the CLI so the two show the same numbers.
+// The max mismatch is the exception: scientific notation (fmtMismatch).
+const DECIMALS = { pu: 4, kV: 3, deg: 2, MW: 3, MVAr: 3, A: 1, "%": 1 };
+const VIOLATION_UNITS = {
+  voltage_low: "pu", voltage_high: "pu", overload: "%", gen_p_low: "MW", gen_p_high: "MW",
+};
+const BRANCH_COLUMNS = [
+  "id", "kind", "p_from_mw", "q_from_mvar", "p_to_mw", "q_to_mvar", "loss_mw", "loss_mvar",
+  "i_from_a", "i_to_a", "loading_pct",
+];
+const TOTALS_COLUMNS = ["gen_mw", "gen_mvar", "load_mw", "load_mvar", "loss_mw", "loss_mvar"];
 
 let schema; // Project JSON schema
 let project; // the project being edited, as plain JSON
-let issues = []; // validation issues from the last load or successful save
+let issues = []; // issues from the last load, successful save, or solve
 let saveErrors = []; // [{where, msg}] from the last rejected (422) save
 let errorsByObject = new Map(); // project or row object -> {field, or "" for the object: msg}
-let dirty = false; // unsaved edits; chunk 9b's Solve runs on the saved file, so it needs this
+let dirty = false; // unsaved edits; Solve runs on the saved file, so it saves these first
 
 // ---- Schema helpers ----
 
@@ -258,6 +271,78 @@ function renderRow(list, row, fields, model) {
   return tr;
 }
 
+// ---- Results (read-only) ----
+
+// Calculated values are text, never inputs. A non-converged result gets a red banner first,
+// its tables are marked unreliable, and its totals are hidden.
+function renderResults(result) {
+  const converged = result.converged;
+  const flagged = new Set(result.violations.map((v) => v.element));
+  const line = `${converged ? "Converged in" : "Stopped after"} ${result.iterations} ` +
+    `iterations; max mismatch ${fmtMismatch(result.max_mismatch_mw)} MW ` +
+    `at bus ${result.worst_mismatch_bus}.`;
+  const parts = [el("h2", {}, "Calculated (read-only)")];
+  if (converged) {
+    parts.push(el("p", {}, line));
+  } else {
+    parts.push(el("div", { class: "banner" },
+      el("strong", {}, "NOT CONVERGED: results unreliable"),
+      el("p", {}, line), ...result.messages.map((m) => el("p", {}, m))));
+  }
+  const unreliable = !converged;
+  parts.push(
+    ...resultTable("Buses", ["id", "v_pu", "v_kv", "angle_deg"], result.buses, unreliable, flagged),
+    ...resultTable("Branches", BRANCH_COLUMNS, result.branches, unreliable, flagged),
+    ...resultTable("Generators", ["id", "p_mw", "q_mvar"], result.generators, unreliable, flagged),
+    ...(converged
+      ? resultTable("Totals", TOTALS_COLUMNS, [result.totals], false)
+      : [el("h3", {}, "Totals"), el("p", {}, "Hidden: the solve did not converge.")]),
+    ...resultTable("Violations", ["kind", "element", "value", "limit"],
+      result.violations.map(violationRow), unreliable),
+    ...resultTable("Unchecked branches (no rating)", ["id"],
+      result.unchecked.map((id) => ({ id })), false),
+  );
+  document.getElementById("results").replaceChildren(...parts);
+}
+
+// A heading and a table, or "None." when there are no rows. Rows whose id has a violation
+// are highlighted.
+function resultTable(title, columns, rows, unreliable, flagged = new Set()) {
+  const heading = el("h3", {}, title);
+  if (unreliable) heading.append(" ", el("span", { class: "tag" }, "unreliable"));
+  if (!rows.length) return [heading, el("p", {}, "None.")];
+  const head = el("tr", {}, ...columns.map((c) => el("th", unitFor(c) ? { class: "num" } : {},
+    ...label(c))));
+  const body = rows.map((row) => el("tr", flagged.has(row.id) ? { class: "violation" } : {},
+    ...columns.map((c) => resultCell(row, c))));
+  const table = el("table", unreliable ? { class: "unreliable" } : {},
+    el("thead", {}, head), el("tbody", {}, ...body));
+  return [heading, el("div", { class: "scroll" }, table)];
+}
+
+// Value and limit are shown with their unit, which depends on the kind.
+function violationRow(v) {
+  const unit = VIOLATION_UNITS[v.kind];
+  return { ...v, value: `${fmt(v.value, unit)} ${unit}`, limit: `${fmt(v.limit, unit)} ${unit}` };
+}
+
+// Columns with a unit are numbers; the only null among them is an unrated branch's loading.
+function resultCell(row, field) {
+  const unit = unitFor(field);
+  if (!unit) return el("td", {}, row[field]);
+  return el("td", { class: "num" }, row[field] === null ? "unrated" : fmt(row[field], unit));
+}
+
+function fmt(value, unit) {
+  return value.toFixed(DECIMALS[unit]);
+}
+
+// Python's f"{x:.2e}", as the CLI prints it: toExponential(2) gives "8.60e-5", so pad the
+// exponent to two digits: "8.60e-05".
+function fmtMismatch(mw) {
+  return mw.toExponential(2).replace(/e([+-])(\d)$/, (_, sign, digit) => `e${sign}0${digit}`);
+}
+
 // ---- Server ----
 
 // A 422 loc is relative to the project: [] or [field] is the settings, [list, i, field?] a row.
@@ -308,6 +393,36 @@ async function save() {
   render();
 }
 
+// Solve runs on the saved file: unsaved edits are saved first, and a failed save stops it.
+async function solve() {
+  if (dirty) {
+    await save();
+    if (dirty) return;
+  }
+  let body;
+  try {
+    const res = await fetch("/api/solve", { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}, see the server log`);
+    body = await res.json();
+  } catch (err) {
+    setStatus(`Solve failed: ${err.message}`, "error");
+    return;
+  }
+  if (dirty) return; // edited while solving: this result is already stale
+  issues = body.issues;
+  render();
+  if (!body.result) {
+    document.getElementById("results").replaceChildren();
+    setStatus("Not solved: fix the validation errors", "error");
+  } else if (body.result.converged) {
+    renderResults(body.result);
+    setStatus("Solved: results below", "");
+  } else {
+    renderResults(body.result);
+    setStatus("NOT CONVERGED: results unreliable", "error");
+  }
+}
+
 async function init() {
   try {
     const [schemaRes, projectRes] = await Promise.all([fetch("/api/schema"), fetch("/api/project")]);
@@ -322,6 +437,7 @@ async function init() {
     return;
   }
   document.getElementById("save").addEventListener("click", save);
+  document.getElementById("solve").addEventListener("click", solve);
   setStatus("All changes saved", "");
   render();
 }

@@ -1,4 +1,4 @@
-"""FastAPI app: read, validate, and save one project file, and serve the editor page."""
+"""FastAPI app: read, validate, save, and solve one project file, and serve the page."""
 
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from gridsim.api import Project, load_project, save_project, validate
+from gridsim.api import Project, ProjectInvalidError, load_project, save_project, solve, validate
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -43,6 +43,16 @@ def create_app(db_path: str | Path) -> FastAPI:
             return JSONResponse({"detail": errors}, status_code=422)
         save_project(project, db_path)
         return {"issues": _issues(project)}
+
+    @app.post("/api/solve")
+    def post_solve():
+        """Solve the saved project. Validation errors block the solve: result is null."""
+        try:
+            result = solve(load_project(db_path))
+        except ProjectInvalidError as exc:
+            return {"issues": [issue.model_dump() for issue in exc.issues], "result": None}
+        return {"issues": [issue.model_dump() for issue in result.issues],
+                "result": result.model_dump()}
 
     # Mounted last so the /api routes above take precedence.
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

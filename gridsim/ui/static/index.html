@@ -10,6 +10,7 @@
   <header>
     <h1 id="title">gridsim editor</h1>
     <button id="save" type="button">Save</button>
+    <button id="solve" type="button">Solve</button>
     <span id="status"></span>
   </header>
 
@@ -25,7 +26,7 @@
     <!-- One editable table per component type, built by app.js from /api/schema. -->
     <div id="tables"></div>
 
-    <!-- Chunk 9b: read-only solve results. Cleared by markDirty() on every edit. -->
+    <!-- Read-only results of the last Solve. Cleared by markDirty() on every edit. -->
     <section id="results"></section>
   </main>
 
