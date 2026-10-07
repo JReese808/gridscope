@@ -23,6 +23,7 @@ const SPREAD = 40; // px between generators (or loads) side by side on one bus
 const GRID = { x0: 100, y0: 100, dx: 180, dy: 160, columns: 6 }; // buses with no position yet
 
 let selected = null; // the selected bus or component object
+let calc = null; // the last Solve's numbers by element id while drawing (resultLabels), or null
 let drag = null; // {target, start, origins, moved} while the pointer is down on a shape
 
 // ---- Topology ----
@@ -157,6 +158,29 @@ function svgEl(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Calculated labels (Design.md 10.10): bus voltages, branch loading, and violations of the last
+// Solve, by element id. Violations are not coloured when the solve did not converge.
+function resultLabels() {
+  if (!lastResult) return null;
+  return {
+    unreliable: !lastResult.converged,
+    buses: new Map(lastResult.buses.map((b) => [b.id, b])),
+    branches: new Map(lastResult.branches.map((b) => [b.id, b])),
+    violations: new Set(lastResult.converged ? lastResult.violations.map((v) => v.element) : []),
+  };
+}
+
+// A calculated value: its own colour (grey when unreliable), text only, never an input.
+function resultText(x, y, text) {
+  return svgEl("text", { x, y, class: calc.unreliable ? "result unreliable" : "result" }, text);
+}
+
+// The branch's loading label, or nothing for an unrated branch or when there is no result.
+function loadingText(branch, x, y) {
+  const r = calc?.branches.get(branch.id);
+  return r && r.loading_pct !== null ? [resultText(x, y, `${fmt(r.loading_pct, "%")} %`)] : [];
+}
+
 // "error" for a rejected (422) value or a validation error on obj, "warning" for a warning only.
 function issueSeverity(obj) {
   const mine = issues.filter((i) => i.element === obj.id);
@@ -171,6 +195,7 @@ function shape(kind, obj, target, ...children) {
   if (obj.in_service === false) classes.push("out");
   const severity = issueSeverity(obj);
   if (severity) classes.push(`has-${severity}`);
+  if (calc?.violations.has(obj.id)) classes.push("violation");
   if (obj === selected) classes.push("selected");
   const g = svgEl("g", { class: classes.join(" "), "data-id": obj.id }, ...children);
   g.addEventListener("pointerdown", (event) => startDrag(event, { obj, ...target }));
@@ -180,6 +205,7 @@ function shape(kind, obj, target, ...children) {
 function drawDiagram() {
   const svg = document.getElementById("canvas");
   if (!project) return;
+  calc = resultLabels();
   const branches = [];
   const injections = [];
   for (const line of project.lines) {
@@ -208,9 +234,14 @@ function drawDiagram() {
 
 function drawBus(bus, snap) {
   const kv = bus.nominal_kv === null ? "no kV" : `${bus.nominal_kv} kV`;
+  const r = calc?.buses.get(bus.id); // the voltage goes under the name, both above the dot
+  const voltage = r
+    ? [resultText(bus.x + 10, bus.y - 8, `${fmt(r.v_pu, "pu")} pu · ${fmt(r.v_kv, "kV")} kV`)]
+    : [];
   const g = shape("bus", bus, { buses: [bus], merge: bus },
     svgEl("circle", { cx: bus.x, cy: bus.y, r: 6, class: bus.nominal_kv === null ? "hollow" : "" }),
-    svgEl("text", { x: bus.x + 10, y: bus.y - 8 }, `${bus.name || bus.id} · ${kv}`));
+    svgEl("text", { x: bus.x + 10, y: bus.y - (r ? 22 : 8) }, `${bus.name || bus.id} · ${kv}`),
+    ...voltage);
   if (snap) g.classList.add("snap");
   return g;
 }
@@ -239,7 +270,8 @@ function drawTransformer(tr, hv, lv) {
     svgEl("line", { x1: mx + ux, y1: my + uy, x2: lv.x, y2: lv.y, class: "stub" }),
     svgEl("circle", { cx: mx - ux, cy: my - uy, r: 11 }),
     svgEl("circle", { cx: mx + ux, cy: my + uy, r: 11 }),
-    svgEl("text", { x: mx + 20, y: my + 4 }, tr.name || tr.id));
+    svgEl("text", { x: mx + 20, y: my - 4 }, tr.name || tr.id),
+    ...loadingText(tr, mx + 20, my + 10));
 }
 
 function drawLine(line, a, b) {
@@ -247,7 +279,8 @@ function drawLine(line, a, b) {
   return shape("line", line, { buses: a === b ? [a] : [a, b], merge: null },
     svgEl("line", { ...attrs, class: "hit" }), // wide and transparent: an easier click target
     svgEl("line", attrs),
-    svgEl("text", { x: (a.x + b.x) / 2 + 6, y: (a.y + b.y) / 2 + 16 }, line.name || line.id));
+    svgEl("text", { x: (a.x + b.x) / 2 + 6, y: (a.y + b.y) / 2 + 16 }, line.name || line.id),
+    ...loadingText(line, (a.x + b.x) / 2 + 6, (a.y + b.y) / 2 + 30));
 }
 
 // ---- Pointer and palette ----

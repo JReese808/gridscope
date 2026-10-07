@@ -40,6 +40,7 @@ let issues = []; // issues from the last load, successful save, or solve
 let saveErrors = []; // [{where, msg, obj}] from the last rejected (422) save
 let errorsByObject = new Map(); // project or row object -> {field, or "" for the object: msg}
 let dirty = false; // unsaved edits; Solve runs on the saved file, so it saves these first
+let lastResult = null; // the last Solve's result, also drawn on the canvas, until the next edit
 
 // ---- Schema helpers ----
 
@@ -93,6 +94,7 @@ function setStatus(text, className) {
 // Every edit comes through here: flag unsaved changes and drop results that no longer apply.
 function markDirty() {
   dirty = true;
+  lastResult = null;
   document.getElementById("results").replaceChildren();
   setStatus("Unsaved changes", "dirty");
   drawDiagram();
@@ -448,6 +450,7 @@ async function solve() {
   }
   if (dirty) return; // edited while solving: this result is already stale
   issues = body.issues;
+  lastResult = body.result;
   render();
   if (!body.result) {
     document.getElementById("results").replaceChildren();

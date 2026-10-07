@@ -141,6 +141,14 @@ main.start { max-width: 640px; }
   stroke-width: 3.5;
 }
 #canvas .line.selected line:not(.hit) { stroke: #0b3d91; stroke-width: 4; }
+/* Calculated labels of the last Solve: their own colour; grey and italic when unreliable */
+#canvas text.result { fill: #0b5cad; font-weight: 600; }
+#canvas text.result.unreliable { fill: #9aa1a9; font-style: italic; }
+#canvas .violation circle, #canvas .violation polygon, #canvas .violation line:not(.hit) {
+  stroke: var(--error);
+}
+#canvas .bus.violation circle { fill: var(--error); }
+#canvas .violation text.result { fill: var(--error); }
 /* Validation issues and rejected values: a glow around the shape */
 #canvas .has-error { filter: drop-shadow(0 0 2px var(--error)) drop-shadow(0 0 2px var(--error)); }
 #canvas .has-warning { filter: drop-shadow(0 0 2px #e0a000) drop-shadow(0 0 2px #e0a000); }
