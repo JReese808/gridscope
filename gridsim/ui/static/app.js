@@ -1,8 +1,12 @@
-// gridsim editor: holds the whole project in memory and saves it with PUT /api/project.
+// gridsim editor: holds the whole project in memory and saves it with PUT /api/projects/<name>.
+// The project name comes from the page URL (editor.html?project=<name>).
 // Columns, field types, and new-row defaults come from the pydantic schema (/api/schema).
 // Every edit goes through edit() or markDirty(); markDirty() also clears the results of the last
 // Solve (#results), so stale numbers never show.
 "use strict";
+
+const PROJECT_NAME = new URLSearchParams(location.search).get("project");
+const PROJECT_URL = `/api/projects/${encodeURIComponent(PROJECT_NAME)}`;
 
 const ID_PREFIX = { buses: "b", generators: "g", loads: "l", lines: "ln", transformers: "t" };
 const BUS_REFS = new Set(["bus", "from_bus", "to_bus", "hv_bus", "lv_bus"]);
@@ -360,7 +364,7 @@ function describe(loc) {
 async function save() {
   let res;
   try {
-    res = await fetch("/api/project", {
+    res = await fetch(PROJECT_URL, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(project),
@@ -401,7 +405,7 @@ async function solve() {
   }
   let body;
   try {
-    const res = await fetch("/api/solve", { method: "POST" });
+    const res = await fetch(`${PROJECT_URL}/solve`, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}, see the server log`);
     body = await res.json();
   } catch (err) {
@@ -424,10 +428,18 @@ async function solve() {
 }
 
 async function init() {
+  if (!PROJECT_NAME) {
+    document.getElementById("messages").replaceChildren(el("p", { class: "error" },
+      "No project chosen: ", el("a", { href: "/" }, "pick one on the Projects page"), "."));
+    return;
+  }
+  document.getElementById("title").textContent = PROJECT_NAME;
+  document.title = `${PROJECT_NAME} - gridsim`;
   try {
-    const [schemaRes, projectRes] = await Promise.all([fetch("/api/schema"), fetch("/api/project")]);
+    const [schemaRes, projectRes] = await Promise.all([fetch("/api/schema"), fetch(PROJECT_URL)]);
     if (!schemaRes.ok || !projectRes.ok) {
-      throw new Error(`HTTP ${projectRes.status}, see the server log`);
+      const { detail } = await projectRes.json().catch(() => ({})); // 404 or 400: why
+      throw new Error(detail || `HTTP ${projectRes.status}, see the server log`);
     }
     schema = await schemaRes.json();
     ({ project, issues } = await projectRes.json());
@@ -438,6 +450,10 @@ async function init() {
   }
   document.getElementById("save").addEventListener("click", save);
   document.getElementById("solve").addEventListener("click", solve);
+  // Leaving (the Projects link, reload, closing the tab) with unsaved edits asks first.
+  window.addEventListener("beforeunload", (event) => {
+    if (dirty) event.preventDefault();
+  });
   setStatus("All changes saved", "");
   render();
 }

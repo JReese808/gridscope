@@ -8,11 +8,11 @@ The simulator is built in four phases, and each phase ends with a working, teste
 
 &#91;embedded content: phased roadmap · 4 phases, 3 gates\]
 
-Each gate must pass before the next phase starts, so every phase builds on a solver that is already proven.
+Each gate must pass before the next phase starts, so every phase builds on a solver that is already proven. Phase 1.5 (section 10) sits between Phases 1 and 2: it replaces the Phase 1 table editor with a diagram editor and changes no solver, model, or file-format code, so it adds no solver gate.
 
 **What the tool is for.** It supports early-phase design and bid-stage checks of plant and facility power systems and their utility interconnection, roughly 480 V to 230 kV. Users choose equipment by its physical specifications, as an engineer would, and the simulator applies the physics. It is a steady-state simulator: each solve is one snapshot in which everything has settled. It does not model the millisecond-scale transients after a fault or switching event.
 
-**How to use this document with Claude Code.** Sections 3 to 7 are the reference specification: concepts, data model, solver, and results. Section 9 splits Phase 1 into chunks. Give Claude Code one chunk at a time, together with the spec sections that chunk lists. Each chunk ends with tests that must pass before the next chunk starts.
+**How to use this document with Claude Code.** Sections 3 to 7 are the reference specification: concepts, data model, solver, and results. Sections 9 and 10 split Phases 1 and 1.5 into chunks. Give Claude Code one chunk at a time, together with the spec sections that chunk lists. Each chunk ends with tests that must pass before the next chunk starts.
 
 **Rules that apply in every phase:**
 
@@ -98,8 +98,8 @@ Warnings travel with the result; errors stop before anything is compiled. The sh
 | `solver.py` | Newton-Raphson; returns bus voltages and convergence data | network, ybus |
 | `results.py` | Flows, losses, currents, loading, generator outputs, limit checks; builds the `Result` | network, ybus |
 | `api.py` | Public entry points: `load_project`, `validate`, `solve` | all above |
-| `cli.py` | `gridsim check` and `gridsim solve` commands | api |
-| `ui/` | FastAPI app plus static HTML/JS page for editing a project and viewing results (chunks 9a and 9b) | api |
+| `cli.py` | `gridsim check`, `gridsim solve`, and `gridsim ui` (launches the UI, section 10.2) commands | api |
+| `ui/` | FastAPI app plus static HTML/JS pages: start page and diagram editor (section 10; originally chunks 9a and 9b) | api |
 
 **Public API.** The CLI and the UI use only these four functions. Everything else is internal and may change.
 
@@ -513,7 +513,7 @@ Write the listed tests first, then the code, and run pytest and ruff before fini
 
 ### UI rules (chunks 9a and 9b)
 
-The UI is a FastAPI app in `gridsim/ui/` serving a static page of plain HTML, JavaScript, and CSS (no framework, no build step). It imports only the public API from `gridsim.api`, binds to `127.0.0.1`, and has no authentication. Launch it with `python -m gridsim.ui <project.db>`; the file is created if missing.
+The UI is a FastAPI app in `gridsim/ui/` serving a static page of plain HTML, JavaScript, and CSS (no framework, no build step). It imports only the public API from `gridsim.api`, binds to `127.0.0.1`, and has no authentication. Chunks 9a and 9b launch it with `python -m gridsim.ui <project.db>`, creating the file if missing; Phase 1.5 replaces that with `gridsim ui` and a start page (section 10.2).
 
 - Show which values the user sets and which the simulator calculated, and never let calculated values be edited.
 - Show units next to every number, including in every column header.
@@ -538,7 +538,158 @@ The UI is a FastAPI app in `gridsim/ui/` serving a static page of plain HTML, Ja
 
 **Phase 1 exit gate:** chunks 0 to 9b are merged, all tests pass, and `gridsim solve` on T3 finishes in under one second.
 
-## 10. Phase 2 overview: failures and feasibility
+## 10. Phase 1.5: diagram editor
+
+Phase 1.5 replaces the table editor of chunks 9a and 9b with a one-line diagram. Users drag generators, loads, transformers, and lines onto a canvas, and buses appear on their own as equipment is connected. It also adds a one-command launcher and a start page for opening and creating projects. It is UI only: the solver, model, validation, and file format do not change, and `schema_version` stays 1.
+
+### 10.1 Scope
+
+Changes are limited to `gridsim/ui/`, a `ui` subcommand in `cli.py`, the README, and tests. No public API is added; the UI still uses only `gridsim.api`. The section 9 UI rules still apply. Equipment positions are stored only on buses (`x` and `y`, section 5.2), so no new columns are needed.
+
+### 10.2 Starting
+
+```text
+gridsim ui [--dir DIR] [--port 8000]
+```
+
+`python -m gridsim.ui` takes the same options. The server binds to `127.0.0.1`, serves the project files (`*.db`) in DIR (the current directory by default), and prints its URL, `http://127.0.0.1:8000/`, for the user to open. It does not open a browser itself: Python's `webbrowser` silently opens nothing under WSL, and a printed URL works everywhere. `cli.py` imports the UI only inside the `ui` command, so `check` and `solve` do not load FastAPI.
+
+### 10.3 Start page
+
+The start page (`/`) lists the projects in DIR, newest first; clicking one opens it in the editor. A "New project" field and button create `<name>.db` as an empty project and open it. A taken or invalid name is reported beside the field.
+
+### 10.4 Server API
+
+`create_app(projects_dir)` replaces `create_app(db_path)`. A project is addressed by its name, which is its file stem.
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/projects` | `{projects: [{name, modified}]}` for every `*.db` in DIR, newest first; the files are not opened |
+| `POST /api/projects` with `{name}` | Creates `Project(name=name)` at `<DIR>/<name>.db`: 201 `{name}`; 409 if the file exists; 400 `{detail}` for an invalid name |
+| `GET /api/projects/{name}` | `{project, issues}`, as chunk 9a's `GET /api/project`; 404 if missing; 400 `{detail}` if unreadable (`ProjectFileError`, or a pydantic `ValidationError` from stored values) |
+| `PUT /api/projects/{name}` | As chunk 9a's `PUT /api/project`: 422 `{detail: [{loc, msg}]}` with the file unchanged, otherwise saved and `{issues}` |
+| `POST /api/projects/{name}/solve` | As chunk 9b's `POST /api/solve` |
+| `GET /api/schema` | Unchanged |
+
+A name must be non-empty, contain no `/` or `\`, and not start with `.`, and its resolved path must sit directly in DIR. The server reads the file on every GET and POST and writes it on every successful PUT, as before. The pages are `index.html` (start page) and `editor.html?project=<name>`.
+
+### 10.5 Editor layout
+
+| Area | Contents |
+| --- | --- |
+| Header | "Projects" link back to the start page, project name, Save, Solve, status |
+| Left sidebar | Palette: Generator, Load, Transformer, Line |
+| Centre | SVG canvas, large and fixed-size, in a scroll box; no zoom |
+| Right | Property panel for the selected item |
+| Below | Validation issues, then the results of the last solve |
+
+### 10.6 Drawing rules
+
+Drawing is deliberately basic: simple shapes, one colour per type. Positions are canvas pixels stored only on buses, and everything else is drawn relative to its buses.
+
+| Item | Shape and colour | Placement |
+| --- | --- | --- |
+| Bus | Small black dot, labelled with its name and kV; hollow while it has no kV | At (`x`, `y`) |
+| Generator | Green circle marked "G" | Above its bus, with a stub to the dot; several on one bus are spread side by side |
+| Load | Orange down-pointing triangle | Below its bus, with a stub to the dot; spread the same way |
+| Transformer | Two overlapping purple circles | At the midpoint of its HV and LV dots, with a segment to each |
+| Line | Blue segment, name at the midpoint | From the `from_bus` dot to the `to_bus` dot |
+
+Out-of-service equipment is drawn dashed and grey. The selected item has a highlight outline. Buses without `x` and `y`, such as those in files built from SQL or with the table editor, are placed on a grid in list order when the page loads. This does not count as an edit; the positions are saved with the next Save.
+
+### 10.7 Automatic buses
+
+The user never places a bus. Every component terminal always refers to an existing bus, and buses are created, merged, and removed by these rules:
+
+- **Drop.** Dropping an item from the palette creates the component and one new bus per terminal: for a generator or load, one bus at the drop point; for a transformer, the HV bus at the drop point and the LV bus 100 px below; for a line, the from-bus at the drop point and the to-bus 150 px to the right. Ids come from the existing `newId` prefixes, and each name defaults to its id. The new component is selected, so its panel opens for parameter entry.
+- **Merge.** There is one way to connect: whenever a bus dot is released on another bus dot (within about 12 px), the two buses merge. This applies to a fresh drop as well as a drag. Every reference to the released bus moves to the target, and the released bus is deleted. The target keeps its id, name, and kV; if it has no kV it takes the released bus's, and it is slack if either bus was.
+- **Line kV.** After a merge, a line end with no kV takes the kV of the line's other end, because a line never changes voltage.
+- **Refused merge.** A merge that would put both ends of one branch on the same bus is refused, and the dot returns to where the drag started.
+- **Move.** Dragging a bus dot, generator, or load moves that one bus, and may merge on release. Dragging a transformer or line moves both of its buses and never merges. A press that moves less than 3 px is a click, which selects.
+- **Disconnect.** A button for each terminal in the property panel moves that terminal to a new bus 40 px away, with a copy of the old bus's kV. It is disabled when nothing else is on the bus.
+- **Delete.** The Delete button removes the component, then every bus that nothing refers to anymore. A bus with nothing on it, which can only come from a file, can be deleted from its own panel.
+- **Rename.** Editing a bus id also renames every reference to it.
+
+### 10.8 Property panel
+
+Clicking a shape opens its panel, which shows:
+
+- A heading with the type and id, then an input for each model field except bus references and `x` and `y`, built from the schema as in chunk 9a, with units on every label.
+- One section per terminal ("Bus"; "HV bus" and "LV bus"; or "From bus" and "To bus") with that bus's `name`, `nominal_kv`, and `is_slack` inputs and a Disconnect button. These edit the shared bus, so everything else on it sees the change.
+- A Delete button.
+
+Clicking a bus dot shows the bus's own fields and the equipment attached to it. Clicking empty canvas clears the selection. Calculated values never appear in the panel.
+
+### 10.9 Issues on the canvas
+
+Shapes whose id matches an issue's `element` get a red outline for an error or an amber outline for a warning. A rejected save (422) outlines the shape and marks the field in its panel. Clicking an issue in the list selects its shape.
+
+### 10.10 Save and solve
+
+Save and Solve behave as in chunks 9a and 9b: Solve saves unsaved edits first and solves the saved file, and any edit clears the results. Results are also drawn on the canvas. Each bus shows its voltage in pu and kV, each rated branch shows its loading in %, and elements with a violation turn red, using the CLI's rounding (`DECIMALS`). A non-converged result shows the red NOT CONVERGED banner and draws the canvas labels grey. The 9b results tables stay below the canvas. Leaving the page with unsaved changes, through the Projects link or by closing the tab, brings up the browser's leave-page prompt (`beforeunload`).
+
+### 10.11 Manual checklist
+
+TestClient tests cover the server. The canvas is checked by hand in a browser against this list, and each chunk names the items it must pass.
+
+1. `gridsim ui` in an empty folder prints the URL, and opening it shows the start page with no projects.
+2. New project "demo" opens the editor, and `demo.db` exists in the folder.
+3. Dropping a generator draws a generator and a hollow bus dot, and opens its panel. Setting the bus to 230 kV and slack there fills the dot.
+4. Dropping a line with its left end on that dot merges the two buses, and the line's far end shows 230 kV.
+5. T2 (`tests/cases/t2.sql`) can be built on the canvas and saved. After restarting the server and reopening, the layout and every value are intact.
+6. Solving that T2 shows canvas labels and tables that match `gridsim solve demo.db`.
+7. A line length of −5 is rejected on Save: the field is marked, the line is outlined, and the file is unchanged.
+8. A line between a 230 kV bus and a 69 kV bus is saved, and the line is outlined red (`line_kv_mismatch`).
+9. Deleting a load that is alone on its bus also removes the bus. Disconnecting a load from a shared bus creates a new dot that moves only that load.
+10. Dropping a line's end onto the line's other end is refused, and the dot snaps back.
+11. With every load × 5, Solve shows NOT CONVERGED and grey canvas labels. Any edit clears the labels.
+12. Clicking "Projects" with unsaved changes prompts before leaving, and another project can then be opened.
+
+### 10.12 Phase 1.5 implementation chunks
+
+Phase 1.5 splits into four chunks, run in order: 10 → 11 → 12 → 13. Each uses the section 9 prompt template and leaves a working UI.
+
+#### Chunk 10: Launcher and project picker
+
+- **Build:**
+  - `create_app(projects_dir)` with the section 10.4 routes and name checks. The bodies of the chunk 9a and 9b PUT and solve routes move under the per-project routes unchanged.
+  - The `gridsim ui` subcommand with `--dir` and `--port` (section 10.2); `gridsim/ui/__main__.py` runs the same command for `python -m gridsim.ui`.
+  - The start page: `static/index.html` and `static/start.js`.
+  - The current table page moves to `static/editor.html`. `app.js` reads `?project=`, uses the new routes, and shows a "Projects" link and the project name in its header.
+  - The section 10.10 `beforeunload` guard.
+  - A README "Quick start": create the venv, install, run `gridsim ui`.
+- **Spec:** sections 10.1 to 10.4, UI rules in section 9.
+- **Done when:** the existing `tests/test_ui_api.py` cases pass against the per-project routes (`case_db` already writes into `tmp_path`, which serves as the projects folder). New TestClient tests cover: the list (only `.db` files, newest first); create (success, 409, and 400 for `""`, `a/b`, `../x`, and `.hidden`); 404 for a missing project; and 400 for an unreadable file (wrong `user_version`). A launcher test, with `uvicorn.run` monkeypatched, checks the host, port, folder, and printed URL, and that a missing folder is an error. Checklist items 1, 2, and 12 pass against the table editor.
+
+#### Chunk 11: Diagram canvas
+
+- **Build:**
+  - The section 10.5 layout in `editor.html`, with the panel area empty for now and the editable tables still below the canvas.
+  - `static/diagram.js`: the section 10.6 drawing and grid placement, palette drag and drop (HTML5 drag and drop), moving with pointer events, the merge rule and its refusal, removal of buses left with nothing on them, and the selection highlight.
+  - The canvas and the tables share the in-memory project, and every edit redraws both.
+- **Spec:** sections 10.5 to 10.7.
+- **Done when:** the bus `x`/`y` round-trip TestClient test passes; checklist items 4, 5 (with parameters entered in the tables), and 10 pass.
+
+#### Chunk 12: Property panel and issues on the canvas
+
+- **Build:**
+  - The section 10.8 panel, reusing `fieldInput`, `label`, and the 422 mapping (`errorsByObject`) from `app.js`, with Delete, Disconnect, and bus-id rename.
+  - The section 10.9 outlines and click-to-select from the issue list.
+  - Remove the editable tables and the code only they used (`renderTable`, `renderRow`, `addRow`, `deleteRow`, `fillBusOptions`, `refreshBusSelects`).
+- **Spec:** sections 10.7 to 10.9.
+- **Done when:** checklist items 3, 5 (on the canvas only), 7, 8, and 9 pass; the page-served TestClient test checks for the canvas and palette instead of the tables.
+
+#### Chunk 13: Results on the canvas and wrap-up
+
+- **Build:**
+  - The section 10.10 canvas labels, violation colouring, and grey labels for a non-converged result, reusing `fmt` and `DECIMALS`.
+  - Rewrite `gridsim/ui/CLAUDE.md` for the new files, routes, and launch command.
+- **Spec:** section 10.10, section 7, UI rules in section 9.
+- **Done when:** the whole section 10.11 checklist passes, and pytest and ruff pass.
+
+**Phase 1.5 exit gate:** chunks 10 to 13 are merged, all tests pass, and every item in the section 10.11 checklist passes.
+
+## 11. Phase 2 overview: failures and feasibility
 
 Phase 2 makes the tool answer two questions: is this design feasible, and does it survive the loss of any single element? This is an outline and will be specified in detail when Phase 1 is done.
 
@@ -553,7 +704,7 @@ Phase 2 makes the tool answer two questions: is this design feasible, and does i
 
 **Exit gate:** N-1 results match manual one-at-a-time solves; an overloaded grid is reported as not solvable with a sensible λ\_max; a grid that fails only from a flat start ends up solving.
 
-## 11. Phase 3 overview: motors and source transfer
+## 12. Phase 3 overview: motors and source transfer
 
 Phase 3 adds the industrial studies that set the tool apart: whether the largest motors can start, and whether a critical bus can transfer to its backup source. Both are steady-state screens with conservative assumptions, not transient simulations. This is an outline only.
 
@@ -565,7 +716,7 @@ Phase 3 adds the industrial studies that set the tool apart: whether the largest
 
 **Exit gate:** the motor-start dip matches a hand calculation (about 0.92 pu for a 2,000 hp motor on a 10 MVA, 6% transformer fed from a 500 MVA utility); the transfer screen passes and fails correctly on three main-tie-main test variants.
 
-## 12. Phase 4 and known limitations
+## 13. Phase 4 and known limitations
 
 Phase 4 collects features that make the tool nicer to use but that no study depends on, so they can slip without hurting the core deliverable.
 
@@ -583,7 +734,7 @@ Phase 4 collects features that make the tool nicer to use but that no study depe
 - Steady state only: no fault transients, protection operation, or motor acceleration time.
 - No short-circuit, arc-flash, or harmonic studies.
 
-## 13. Glossary
+## 14. Glossary
 
 | Term | Meaning |
 | --- | --- |

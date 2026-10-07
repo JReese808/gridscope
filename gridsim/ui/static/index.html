@@ -3,33 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>gridsim editor</title>
+  <title>gridsim</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1 id="title">gridsim editor</h1>
-    <button id="save" type="button">Save</button>
-    <button id="solve" type="button">Solve</button>
-    <span id="status"></span>
+    <h1>gridsim</h1>
   </header>
 
-  <main>
-    <!-- Validation issues from the last load or save, or the 422 errors of a rejected save. -->
-    <section id="messages"></section>
-
-    <section id="settings">
-      <h2>Settings</h2>
-      <div id="settings-fields" class="fields"></div>
+  <main class="start">
+    <section>
+      <h2>New project</h2>
+      <form id="new-project">
+        <input id="new-name" type="text" placeholder="Project name" aria-label="Project name">
+        <button type="submit">Create</button>
+        <span id="new-error" class="error"></span>
+      </form>
     </section>
 
-    <!-- One editable table per component type, built by app.js from /api/schema. -->
-    <div id="tables"></div>
-
-    <!-- Read-only results of the last Solve. Cleared by markDirty() on every edit. -->
-    <section id="results"></section>
+    <!-- The project files (.db) in the folder the server was started on, newest first. -->
+    <section>
+      <h2>Open a project</h2>
+      <ul id="projects"></ul>
+    </section>
   </main>
 
-  <script src="app.js"></script>
+  <script src="start.js"></script>
 </body>
 </html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gridsim editor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a id="projects-link" href="/">Projects</a>
+    <h1 id="title">gridsim editor</h1>
+    <button id="save" type="button">Save</button>
+    <button id="solve" type="button">Solve</button>
+    <span id="status"></span>
+  </header>
+
+  <main>
+    <!-- Validation issues from the last load or save, or the 422 errors of a rejected save. -->
+    <section id="messages"></section>
+
+    <section id="settings">
+      <h2>Settings</h2>
+      <div id="settings-fields" class="fields"></div>
+    </section>
+
+    <!-- One editable table per component type, built by app.js from /api/schema. -->
+    <div id="tables"></div>
+
+    <!-- Read-only results of the last Solve. Cleared by markDirty() on every edit. -->
+    <section id="results"></section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

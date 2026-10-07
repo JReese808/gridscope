@@ -77,6 +77,17 @@ table.unreliable td {
 }
 
 .unit { color: var(--muted); font-weight: normal; }
+.muted { color: var(--muted); }
+
+/* Start page and the editor's link back to it */
+#projects-link { color: var(--accent); text-decoration: none; }
+#projects-link::before { content: "\2190  "; }
+main.start { max-width: 640px; }
+#new-project { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#new-project input { width: 18em; }
+#projects { margin: 0; padding-left: 20px; }
+#projects li { margin: 4px 0; }
+#projects a { color: var(--accent); font-weight: 600; }
 
 /* Settings form */
 .fields {
