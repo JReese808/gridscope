@@ -9,8 +9,12 @@ const TERMINALS = {
   generators: ["bus"], loads: ["bus"], lines: ["from_bus", "to_bus"],
   transformers: ["hv_bus", "lv_bus"],
 };
+const TERMINAL_TITLES = {
+  bus: "Bus", from_bus: "From bus", to_bus: "To bus", hv_bus: "HV bus", lv_bus: "LV bus",
+};
 const DROP_OFFSETS = { // px from the drop point to each new terminal bus, in TERMINALS order
-  generators: [[0, 0]], loads: [[0, 0]], lines: [[0, 0], [150, 0]], transformers: [[0, 0], [0, 100]],
+  generators: [[0, 0]], loads: [[0, 0]], lines: [[0, 0], [150, 0]],
+  transformers: [[0, 0], [0, 100]],
 };
 const SNAP = 12; // px: a bus dot released this close to another dot merges into it
 const CLICK = 3; // px: a press that moves less than this is a click, which selects
@@ -34,6 +38,22 @@ function newBus(x, y) {
   return bus;
 }
 
+// [list, row, field] for every terminal attached to `bus`.
+function attachedTo(bus) {
+  const attached = [];
+  for (const [list, fields] of Object.entries(TERMINALS)) {
+    for (const row of project[list]) {
+      for (const field of fields) if (row[field] === bus.id) attached.push([list, row, field]);
+    }
+  }
+  return attached;
+}
+
+function renameBus(bus, id) {
+  for (const [, row, field] of attachedTo(bus)) row[field] = id;
+  bus.id = id;
+}
+
 function busAt(x, y, except) {
   return project.buses.find((b) => b !== except && b.x !== null && b.y !== null &&
     Math.hypot(b.x - x, b.y - y) <= SNAP);
@@ -50,11 +70,7 @@ function mergeBuses(from, into) {
       if (a !== b && a2 === b2) return false;
     }
   }
-  for (const [list, fields] of Object.entries(TERMINALS)) {
-    for (const row of project[list]) {
-      for (const field of fields) if (row[field] === from.id) row[field] = into.id;
-    }
-  }
+  for (const [, row, field] of attachedTo(from)) row[field] = into.id;
   if (into.nominal_kv === null) into.nominal_kv = from.nominal_kv;
   into.is_slack = into.is_slack || from.is_slack;
   project.buses.splice(project.buses.indexOf(from), 1);
@@ -88,6 +104,39 @@ function dropEquipment(list, x, y) {
   render();
 }
 
+// Delete a component, then any of its buses that nothing refers to anymore; or delete a bus
+// (the panel offers that only for a bus with nothing attached).
+function deleteItem(obj) {
+  const list = listOf(obj);
+  const buses = list === "buses" ? [] : TERMINALS[list].map((f) => busById(obj[f]));
+  project[list].splice(project[list].indexOf(obj), 1);
+  for (const bus of new Set(buses)) {
+    if (bus && !attachedTo(bus).length) project.buses.splice(project.buses.indexOf(bus), 1);
+  }
+  selected = null;
+  markDirty();
+  render();
+}
+
+// Move one terminal to a new bus 40 px away with a copy of the old bus's kV. A terminal whose bus
+// is missing gets a new bus next to its other terminal's bus.
+function disconnect(row, field) {
+  const old = busById(row[field]);
+  const anchor = old || TERMINALS[listOf(row)].map((f) => busById(row[f])).find(Boolean) ||
+    { x: GRID.x0, y: GRID.y0 };
+  const bus = newBus(anchor.x + 40, anchor.y + 40);
+  if (old) bus.nominal_kv = old.nominal_kv;
+  row[field] = bus.id;
+  markDirty();
+  render();
+}
+
+function select(obj) {
+  selected = obj;
+  drawDiagram();
+  renderPanel();
+}
+
 // Buses without a position (files built from SQL or with the table editor) go on a grid in list
 // order. Not an edit: the positions are saved with the next Save.
 function placeUnplacedBuses() {
@@ -108,10 +157,20 @@ function svgEl(tag, attrs = {}, ...children) {
   return node;
 }
 
-// A shape group: classes for its type, out-of-service and selection state, and a press handler.
+// "error" for a rejected (422) value or a validation error on obj, "warning" for a warning only.
+function issueSeverity(obj) {
+  const mine = issues.filter((i) => i.element === obj.id);
+  if (errorsByObject.has(obj) || mine.some((i) => i.severity === "error")) return "error";
+  return mine.length ? "warning" : null;
+}
+
+// A shape group: classes for its type, out-of-service, issue, and selection state, and a press
+// handler.
 function shape(kind, obj, target, ...children) {
   const classes = [kind];
   if (obj.in_service === false) classes.push("out");
+  const severity = issueSeverity(obj);
+  if (severity) classes.push(`has-${severity}`);
   if (obj === selected) classes.push("selected");
   const g = svgEl("g", { class: classes.join(" "), "data-id": obj.id }, ...children);
   g.addEventListener("pointerdown", (event) => startDrag(event, { obj, ...target }));
@@ -195,7 +254,8 @@ function drawLine(line, a, b) {
 
 function svgPoint(event) {
   const svg = document.getElementById("canvas");
-  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  const p = new DOMPoint(event.clientX, event.clientY)
+    .matrixTransform(svg.getScreenCTM().inverse());
   return { x: p.x, y: p.y };
 }
 
@@ -203,7 +263,8 @@ function svgPoint(event) {
 function startDrag(event, target) {
   event.stopPropagation();
   event.preventDefault();
-  drag = { target, start: svgPoint(event), origins: target.buses.map((b) => [b.x, b.y]), moved: false };
+  const origins = target.buses.map((b) => [b.x, b.y]);
+  drag = { target, start: svgPoint(event), origins, moved: false };
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", onDragEnd, { once: true });
 }
@@ -225,8 +286,7 @@ function onDragEnd() {
   const { target, origins, moved } = drag;
   drag = null;
   if (!moved) {
-    selected = target.obj;
-    drawDiagram();
+    select(target.obj);
     return;
   }
   const from = target.merge;
@@ -241,10 +301,7 @@ function onDragEnd() {
 function setupDiagram() {
   placeUnplacedBuses();
   const svg = document.getElementById("canvas");
-  svg.addEventListener("pointerdown", () => { // empty canvas: shapes stop the event
-    selected = null;
-    drawDiagram();
-  });
+  svg.addEventListener("pointerdown", () => select(null)); // empty canvas: shapes stop the event
   for (const item of document.querySelectorAll("#palette [data-list]")) {
     item.addEventListener("dragstart", (event) => {
       event.dataTransfer.setData("text/plain", item.dataset.list);

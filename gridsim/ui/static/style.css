@@ -141,6 +141,9 @@ main.start { max-width: 640px; }
   stroke-width: 3.5;
 }
 #canvas .line.selected line:not(.hit) { stroke: #0b3d91; stroke-width: 4; }
+/* Validation issues and rejected values: a glow around the shape */
+#canvas .has-error { filter: drop-shadow(0 0 2px var(--error)) drop-shadow(0 0 2px var(--error)); }
+#canvas .has-warning { filter: drop-shadow(0 0 2px #e0a000) drop-shadow(0 0 2px #e0a000); }
 
 /* Settings form */
 .fields {
@@ -150,7 +153,7 @@ main.start { max-width: 640px; }
 }
 .fields label { display: flex; flex-direction: column; gap: 2px; }
 
-/* Component tables */
+/* Result tables */
 .scroll { overflow-x: auto; margin-bottom: 8px; }
 table { border-collapse: collapse; }
 th {
@@ -161,10 +164,9 @@ th {
   border-bottom: 1px solid var(--border);
 }
 td { padding: 3px 6px; }
-td.mark { min-width: 4.5em; }
 
 /* Inputs: always look editable */
-input[type="text"], input[type="number"], select {
+input[type="text"], input[type="number"] {
   font: inherit;
   padding: 3px 5px;
   color: var(--text);
@@ -175,7 +177,7 @@ input[type="text"], input[type="number"], select {
 input[type="text"] { width: 9em; }
 input[type="number"] { width: 7em; }
 .fields input[type="text"], .fields input[type="number"] { width: 100%; }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 button {
   font: inherit;
@@ -187,7 +189,7 @@ button {
 }
 button:hover { background: #e2e5ea; }
 #save { color: #fff; background: var(--accent); border-color: var(--accent); }
-button.delete { padding: 2px 8px; color: var(--muted); }
+button:disabled { color: var(--muted); cursor: default; background: #eef0f3; }
 
 /* Save state */
 #status.dirty { color: var(--warning); font-weight: 600; }
@@ -212,10 +214,29 @@ button.delete { padding: 2px 8px; color: var(--muted); }
 .badge.error { background: var(--error); }
 .badge.warning { background: #b7791f; }
 
-tr.has-error { background: var(--error-bg); }
-tr.has-warning { background: var(--warning-bg); }
 #settings.invalid { border-color: var(--error); }
-.invalid input, .invalid select, select.missing {
+.invalid input {
   background: var(--error-bg);
   border-color: var(--error);
 }
+small.error { font-size: 12px; }
+.clickable { cursor: pointer; }
+.clickable:hover { text-decoration: underline; }
+
+/* Property panel (Design.md section 10.8) */
+#panel h2 { margin-bottom: 6px; }
+#panel h3 { margin: 12px 0 4px; font-size: 14px; }
+#panel p { margin: 0 0 6px; }
+#panel p.warning { color: var(--warning); }
+#panel .fields { grid-template-columns: 1fr; gap: 6px; }
+.fields input[type="checkbox"] { align-self: flex-start; }
+fieldset.terminal {
+  margin: 12px 0 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+fieldset.terminal legend { padding: 0 4px; font-weight: 600; }
+fieldset.terminal button { margin-top: 8px; }
+ul.attached { margin: 0 0 6px; padding-left: 18px; }
+#panel button.delete { margin-top: 14px; color: var(--error); }
