@@ -665,7 +665,7 @@ Phase 1.5 splits into four chunks, run in order: 10 → 11 → 12 → 13. Each u
 
 - **Build:**
   - The section 10.5 layout in `editor.html`, with the panel area empty for now and the editable tables still below the canvas.
-  - `static/diagram.js`: the section 10.6 drawing and grid placement, palette drag and drop (HTML5 drag and drop), moving with pointer events, the merge rule and its refusal, removal of buses left with nothing on them, and the selection highlight.
+  - `static/diagram.js`: the section 10.6 drawing and grid placement, palette drag and drop (HTML5 drag and drop), moving with pointer events, the merge rule and its refusal, and the selection highlight.
   - The canvas and the tables share the in-memory project, and every edit redraws both.
 - **Spec:** sections 10.5 to 10.7.
 - **Done when:** the bus `x`/`y` round-trip TestClient test passes; checklist items 4, 5 (with parameters entered in the tables), and 10 pass.
@@ -673,7 +673,7 @@ Phase 1.5 splits into four chunks, run in order: 10 → 11 → 12 → 13. Each u
 #### Chunk 12: Property panel and issues on the canvas
 
 - **Build:**
-  - The section 10.8 panel, reusing `fieldInput`, `label`, and the 422 mapping (`errorsByObject`) from `app.js`, with Delete, Disconnect, and bus-id rename.
+  - The section 10.8 panel, reusing `fieldInput`, `label`, and the 422 mapping (`errorsByObject`) from `app.js`, with Delete (including removal of buses left with nothing on them), Disconnect, and bus-id rename.
   - The section 10.9 outlines and click-to-select from the issue list.
   - Remove the editable tables and the code only they used (`renderTable`, `renderRow`, `addRow`, `deleteRow`, `fillBusOptions`, `refreshBusSelects`).
 - **Spec:** sections 10.7 to 10.9.

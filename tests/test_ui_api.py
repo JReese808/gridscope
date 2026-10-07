@@ -75,13 +75,13 @@ def test_cross_object_error_is_saved_and_reported(t2):
 
 def test_serves_pages_and_static_files(t2):
     client, _ = t2
-    for page, marker in [("/", 'id="new-project"'), ("/editor.html", 'id="solve"')]:
+    for page, marker in [("/", 'id="new-project"'), ("/editor.html", 'id="canvas"')]:
         res = client.get(page)
         assert res.status_code == 200
         assert res.headers["content-type"].startswith("text/html")
         assert marker in res.text
-    for name, kind in [("app.js", "javascript"), ("start.js", "javascript"),
-                       ("style.css", "text/css")]:
+    for name, kind in [("app.js", "javascript"), ("diagram.js", "javascript"),
+                       ("start.js", "javascript"), ("style.css", "text/css")]:
         res = client.get(f"/{name}")
         assert res.status_code == 200
         assert kind in res.headers["content-type"]

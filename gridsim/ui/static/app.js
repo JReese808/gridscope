@@ -94,6 +94,7 @@ function markDirty() {
   dirty = true;
   document.getElementById("results").replaceChildren();
   setStatus("Unsaved changes", "dirty");
+  drawDiagram();
 }
 
 function edit(obj, field, value) {
@@ -168,14 +169,20 @@ function newId(prefix) {
   return prefix + n;
 }
 
-// New rows take the model defaults; required fields without one start empty.
-function addRow(list) {
+// New rows take the model defaults; required fields without one start empty. The name starts
+// as the id.
+function newRow(list) {
   const row = {};
   for (const [field, prop] of Object.entries(modelFor(list).properties)) {
     row[field] = "default" in prop ? prop.default : fieldType(prop) === "string" ? "" : null;
   }
   row.id = newId(ID_PREFIX[list]);
-  project[list].push(row);
+  row.name = row.id;
+  return row;
+}
+
+function addRow(list) {
+  project[list].push(newRow(list));
   markDirty();
   render();
 }
@@ -192,6 +199,7 @@ function render() {
   renderMessages();
   renderSettings();
   document.getElementById("tables").replaceChildren(...componentLists().map(renderTable));
+  drawDiagram();
 }
 
 function renderMessages() {
@@ -455,6 +463,7 @@ async function init() {
     if (dirty) event.preventDefault();
   });
   setStatus("All changes saved", "");
+  setupDiagram();
   render();
 }
 

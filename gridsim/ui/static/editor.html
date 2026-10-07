@@ -15,6 +15,36 @@
     <span id="status"></span>
   </header>
 
+  <!-- Palette | one-line diagram | property panel (Design.md section 10.5). -->
+  <div id="workspace">
+    <aside id="palette">
+      <h2>Equipment</h2>
+      <div class="palette-item" draggable="true" data-list="generators">
+        <svg viewBox="0 0 30 30" class="generator"><circle cx="15" cy="15" r="11"/>
+          <text x="15" y="19" text-anchor="middle" class="symbol">G</text></svg>
+        Generator
+      </div>
+      <div class="palette-item" draggable="true" data-list="loads">
+        <svg viewBox="0 0 30 30" class="load"><polygon points="4,7 26,7 15,26"/></svg>
+        Load
+      </div>
+      <div class="palette-item" draggable="true" data-list="transformers">
+        <svg viewBox="0 0 30 30" class="transformer"><circle cx="15" cy="10" r="8"/>
+          <circle cx="15" cy="20" r="8"/></svg>
+        Transformer
+      </div>
+      <div class="palette-item" draggable="true" data-list="lines">
+        <svg viewBox="0 0 30 30" class="line"><line x1="3" y1="15" x2="27" y2="15"/></svg>
+        Line
+      </div>
+      <p class="hint">Drag onto the canvas. Drop a dot on another dot to connect them.</p>
+    </aside>
+    <div id="canvas-scroll">
+      <svg id="canvas" width="2400" height="1600"></svg>
+    </div>
+    <aside id="panel"></aside>
+  </div>
+
   <main>
     <!-- Validation issues from the last load or save, or the 422 errors of a rejected save. -->
     <section id="messages"></section>
@@ -31,6 +61,7 @@
     <section id="results"></section>
   </main>
 
+  <script src="diagram.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

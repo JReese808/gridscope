@@ -89,6 +89,59 @@ main.start { max-width: 640px; }
 #projects li { margin: 4px 0; }
 #projects a { color: var(--accent); font-weight: 600; }
 
+/* Editor workspace: palette | canvas | property panel */
+#workspace {
+  display: grid;
+  grid-template-columns: 150px 1fr 300px;
+  height: 65vh;
+  min-height: 360px;
+  border-bottom: 1px solid var(--border);
+}
+#palette, #panel { padding: 12px; overflow-y: auto; background: var(--panel); }
+#palette { border-right: 1px solid var(--border); }
+#panel { border-left: 1px solid var(--border); }
+#canvas-scroll { overflow: auto; background: #fbfcfd; }
+#canvas { display: block; user-select: none; }
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: grab;
+}
+.palette-item svg { width: 26px; height: 26px; }
+.hint { color: var(--muted); font-size: 12px; }
+
+/* Diagram shapes: one colour per type (Design.md section 10.6) */
+#canvas g { cursor: pointer; }
+#canvas text { font-size: 12px; fill: var(--text); stroke: none; }
+#canvas text.symbol, .palette-item text.symbol { font-weight: 700; fill: #1a7f37; }
+.bus circle { fill: #1d2329; stroke: #1d2329; stroke-width: 1.5; }
+.bus circle.hollow { fill: #fff; }
+.bus.snap circle { stroke: var(--accent); stroke-width: 6; }
+.generator circle { fill: #e6f4ea; stroke: #1a7f37; stroke-width: 2; }
+.load polygon { fill: #fff1e0; stroke: #d46b08; stroke-width: 2; }
+.transformer circle { fill: none; stroke: #7b3fbf; stroke-width: 2; }
+.line line { stroke: #1f6feb; stroke-width: 2.5; }
+.line line.hit { stroke: transparent; stroke-width: 12; }
+#canvas line.stub { stroke: #67707a; stroke-width: 1.5; }
+.transformer line.stub { stroke: #7b3fbf; stroke-width: 2; }
+/* Out of service: dashed and grey */
+#canvas .out circle, #canvas .out polygon, #canvas .out line:not(.hit) {
+  stroke: #9aa1a9;
+  stroke-dasharray: 4 3;
+}
+#canvas .out text { fill: var(--muted); }
+/* Selected: accent outline */
+#canvas .selected circle, #canvas .selected polygon, #canvas .selected line:not(.hit):not(.stub) {
+  stroke: var(--accent);
+  stroke-width: 3.5;
+}
+#canvas .line.selected line:not(.hit) { stroke: #0b3d91; stroke-width: 4; }
+
 /* Settings form */
 .fields {
   display: grid;
