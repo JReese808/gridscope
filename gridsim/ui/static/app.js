@@ -1,8 +1,13 @@
-// gridsim editor: holds the whole project in memory and saves it with PUT /api/project.
-// Columns, field types, and new-row defaults come from the pydantic schema (/api/schema).
+// gridsim editor: holds the whole project in memory and saves it with PUT /api/projects/<name>.
+// The project name comes from the page URL (editor.html?project=<name>). The diagram (diagram.js)
+// and the property panel edit it; fields, field types, and new-item defaults come from the
+// pydantic schema (/api/schema).
 // Every edit goes through edit() or markDirty(); markDirty() also clears the results of the last
 // Solve (#results), so stale numbers never show.
 "use strict";
+
+const PROJECT_NAME = new URLSearchParams(location.search).get("project");
+const PROJECT_URL = `/api/projects/${encodeURIComponent(PROJECT_NAME)}`;
 
 const ID_PREFIX = { buses: "b", generators: "g", loads: "l", lines: "ln", transformers: "t" };
 const BUS_REFS = new Set(["bus", "from_bus", "to_bus", "hv_bus", "lv_bus"]);
@@ -32,9 +37,10 @@ const TOTALS_COLUMNS = ["gen_mw", "gen_mvar", "load_mw", "load_mvar", "loss_mw",
 let schema; // Project JSON schema
 let project; // the project being edited, as plain JSON
 let issues = []; // issues from the last load, successful save, or solve
-let saveErrors = []; // [{where, msg}] from the last rejected (422) save
+let saveErrors = []; // [{where, msg, obj}] from the last rejected (422) save
 let errorsByObject = new Map(); // project or row object -> {field, or "" for the object: msg}
 let dirty = false; // unsaved edits; Solve runs on the saved file, so it saves these first
+let lastResult = null; // the last Solve's result, also drawn on the canvas, until the next edit
 
 // ---- Schema helpers ----
 
@@ -88,28 +94,20 @@ function setStatus(text, className) {
 // Every edit comes through here: flag unsaved changes and drop results that no longer apply.
 function markDirty() {
   dirty = true;
+  lastResult = null;
   document.getElementById("results").replaceChildren();
   setStatus("Unsaved changes", "dirty");
+  drawDiagram();
 }
 
 function edit(obj, field, value) {
   obj[field] = value;
-  if (field === "id" && project.buses.includes(obj)) refreshBusSelects();
   markDirty();
 }
 
 // An input bound to obj[field]. Empty number inputs send null.
 function fieldInput(obj, field, prop) {
   const type = fieldType(prop);
-  if (BUS_REFS.has(field)) {
-    const select = el("select", { "data-busref": "", "aria-label": field });
-    fillBusOptions(select, obj[field]);
-    select.addEventListener("input", () => {
-      edit(obj, field, select.value);
-      fillBusOptions(select, select.value);
-    });
-    return select;
-  }
   if (type === "boolean") {
     const box = el("input", { type: "checkbox", "aria-label": field });
     box.checked = obj[field];
@@ -128,24 +126,23 @@ function fieldInput(obj, field, prop) {
   return input;
 }
 
-// Options are the current bus ids, saved or not. A value that is not one of them stays
-// selected, labelled "(missing)", so a dangling reference is never silently changed.
-function fillBusOptions(select, value) {
-  const ids = [...new Set(project.buses.map((b) => b.id).filter((id) => id))];
-  const options = ids.map((id) => el("option", { value: id }, id));
-  const known = ids.includes(value);
-  if (!known) {
-    options.unshift(el("option", { value: value ?? "" }, value ? `${value} (missing)` : "(none)"));
-  }
-  select.replaceChildren(...options);
-  select.value = value ?? "";
-  select.classList.toggle("missing", !known);
-}
-
-function refreshBusSelects() {
-  for (const select of document.querySelectorAll("select[data-busref]")) {
-    fillBusOptions(select, select.value);
-  }
+// A bus id edit renames every reference to the bus too, so it applies on change (Enter or
+// leaving the field), not per keystroke, and is refused if empty or used by another bus.
+function busIdInput(bus) {
+  const input = el("input", { type: "text", "aria-label": "id" });
+  input.value = bus.id;
+  input.addEventListener("change", () => {
+    const id = input.value.trim();
+    if (!id || project.buses.some((b) => b !== bus && b.id === id)) {
+      setStatus(`Bus id "${id}" is empty or used by another bus: not renamed`, "error");
+      input.value = bus.id;
+      return;
+    }
+    renameBus(bus, id);
+    markDirty();
+    render();
+  });
+  return input;
 }
 
 // Smallest unused prefix + n. Bus references count as used, so a new bus never picks up a
@@ -164,22 +161,29 @@ function newId(prefix) {
   return prefix + n;
 }
 
-// New rows take the model defaults; required fields without one start empty.
-function addRow(list) {
+// New rows take the model defaults; required fields without one start empty. The name starts
+// as the id.
+function newRow(list) {
   const row = {};
   for (const [field, prop] of Object.entries(modelFor(list).properties)) {
     row[field] = "default" in prop ? prop.default : fieldType(prop) === "string" ? "" : null;
   }
   row.id = newId(ID_PREFIX[list]);
-  project[list].push(row);
-  markDirty();
-  render();
+  row.name = row.id;
+  return row;
 }
 
-function deleteRow(list, row) {
-  project[list].splice(project[list].indexOf(row), 1);
-  markDirty();
-  render();
+// The project list ("buses", "lines", ...) holding obj, or undefined.
+function listOf(obj) {
+  return componentLists().find((list) => project[list].includes(obj));
+}
+
+function findById(id) {
+  for (const list of componentLists()) {
+    const row = project[list].find((r) => r.id === id);
+    if (row) return row;
+  }
+  return undefined;
 }
 
 // ---- Rendering ----
@@ -187,16 +191,26 @@ function deleteRow(list, row) {
 function render() {
   renderMessages();
   renderSettings();
-  document.getElementById("tables").replaceChildren(...componentLists().map(renderTable));
+  renderPanel();
+  drawDiagram();
+}
+
+// A list item about a bus or component selects it when clicked.
+function clickToSelect(node, obj) {
+  if (!obj || obj === project) return node;
+  node.classList.add("clickable");
+  node.addEventListener("click", () => select(obj));
+  return node;
 }
 
 function renderMessages() {
   const parts = [];
   if (saveErrors.length) {
     parts.push(
-      el("p", { class: "error" }, `Not saved: ${saveErrors.length} invalid value(s), marked below.`),
-      el("ul", {}, ...saveErrors.map((e) =>
-        el("li", { class: "error" }, el("strong", {}, e.where), `: ${e.msg}`))),
+      el("p", { class: "error" },
+        `Not saved: ${saveErrors.length} invalid value(s). Click one to show it.`),
+      el("ul", {}, ...saveErrors.map((e) => clickToSelect(
+        el("li", { class: "error" }, el("strong", {}, e.where), `: ${e.msg}`), e.obj))),
     );
   }
   const errors = issues.filter((i) => i.severity === "error").length;
@@ -205,70 +219,95 @@ function renderMessages() {
     ? `${errors} error(s), ${warnings} warning(s). Errors block solving, not saving.`
     : "no issues."));
   if (issues.length) {
-    parts.push(el("ul", {}, ...issues.map((i) => el("li", { class: i.severity },
+    parts.push(el("ul", {}, ...issues.map((i) => clickToSelect(el("li", { class: i.severity },
       el("span", { class: `badge ${i.severity}` }, i.severity), ` ${i.message} `,
-      el("code", {}, i.code)))));
+      el("code", {}, i.code)), findById(i.element)))));
   }
   document.getElementById("messages").replaceChildren(...parts);
 }
 
-function renderSettings() {
-  const errors = errorsByObject.get(project) || {};
-  const fields = settingsFields().map((field) => {
-    const input = fieldInput(project, field, schema.properties[field]);
+// Labelled inputs for obj's `fields`. A rejected (422) value is marked, with its message.
+function fieldItems(obj, props, fields) {
+  const errors = errorsByObject.get(obj) || {};
+  return fields.map((field) => {
+    const input = field === "id" && project.buses.includes(obj)
+      ? busIdInput(obj) : fieldInput(obj, field, props[field]);
     const item = el("label", {}, el("span", {}, ...label(field)), input);
     if (field in errors) {
       item.classList.add("invalid");
-      item.title = errors[field];
+      item.append(el("small", { class: "error" }, errors[field]));
     }
     return item;
   });
-  document.getElementById("settings-fields").replaceChildren(...fields);
+}
+
+function renderSettings() {
+  const errors = errorsByObject.get(project) || {};
+  document.getElementById("settings-fields").replaceChildren(
+    ...fieldItems(project, schema.properties, settingsFields()));
   const section = document.getElementById("settings"); // project-level errors, e.g. v_min >= v_max
   section.classList.toggle("invalid", "" in errors);
   section.title = errors[""] || "";
 }
 
-function renderTable(list) {
+// The selected bus or component (Design.md 10.8): its issues, its own fields, then a section per
+// terminal with that bus's fields, or for a bus, what is attached to it.
+function renderPanel() {
+  const panel = document.getElementById("panel");
+  const list = selected && listOf(selected);
+  if (!list) {
+    selected = null;
+    panel.replaceChildren(el("p", { class: "hint" },
+      "Click a bus or a piece of equipment to edit it. Drag equipment in from the palette."));
+    return;
+  }
   const model = modelFor(list);
-  const fields = Object.keys(model.properties).filter((f) => !HIDDEN.has(f));
-  const head = el("tr", {}, el("th"), ...fields.map((f) => el("th", {}, ...label(f))), el("th"));
-  const rows = project[list].map((row) => renderRow(list, row, fields, model));
-  return el("section", {},
-    el("h2", {}, schema.properties[list].title),
-    el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows))),
-    el("button", { type: "button", onclick: () => addRow(list) }, `Add ${model.title.toLowerCase()}`),
-  );
+  const errors = errorsByObject.get(selected) || {};
+  const notes = issues.filter((i) => i.element === selected.id)
+    .map((i) => el("p", { class: i.severity }, i.message));
+  if ("" in errors) notes.unshift(el("p", { class: "error" }, errors[""])); // e.g. tap range
+  const fields = Object.keys(model.properties).filter((f) => !BUS_REFS.has(f) && !HIDDEN.has(f));
+  const parts = [el("h2", {}, `${model.title} ${selected.id}`), ...notes,
+    el("div", { class: "fields" }, ...fieldItems(selected, model.properties, fields))];
+  if (list === "buses") {
+    parts.push(...busAttachments(selected));
+  } else {
+    parts.push(...TERMINALS[list].map((field) => terminalSection(selected, field)));
+  }
+  if (list !== "buses" || !attachedTo(selected).length) {
+    const item = selected;
+    parts.push(el("button", { type: "button", class: "delete", onclick: () => deleteItem(item) },
+      "Delete"));
+  }
+  panel.replaceChildren(...parts);
 }
 
-function renderRow(list, row, fields, model) {
-  const errors = errorsByObject.get(row) || {};
-  const rowIssues = issues.filter((i) => i.element === row.id);
-  const rowErrors = rowIssues.filter((i) => i.severity === "error").map((i) => i.message);
-  if ("" in errors) rowErrors.unshift(errors[""]); // object-level 422, e.g. tap outside its range
-  const rowWarnings = rowIssues.filter((i) => i.severity === "warning").map((i) => i.message);
-
-  const mark = el("td", { class: "mark" }); // badges, with the messages as a tooltip
-  for (const [severity, messages] of [["error", rowErrors], ["warning", rowWarnings]]) {
-    if (messages.length) {
-      mark.append(el("span", { class: `badge ${severity}`, title: messages.join("\n") }, severity));
-    }
+function terminalSection(row, field) {
+  const bus = busById(row[field]);
+  const title = TERMINAL_TITLES[field];
+  const section = el("fieldset", { class: "terminal" }, el("legend", {},
+    bus ? `${title}: ${bus.id}` : `${title}: ${row[field] || "none"} (missing)`));
+  if (bus) {
+    section.append(el("div", { class: "fields" },
+      ...fieldItems(bus, modelFor("buses").properties, ["name", "nominal_kv", "is_slack"])));
   }
+  const button = el("button", { type: "button", onclick: () => disconnect(row, field) },
+    bus ? "Disconnect" : "Connect to a new bus");
+  button.disabled = bus !== undefined && attachedTo(bus).length < 2; // nothing else on the bus
+  section.append(button);
+  return section;
+}
 
-  const tr = el("tr", {}, mark);
-  if (rowErrors.length) tr.classList.add("has-error");
-  else if (rowWarnings.length) tr.classList.add("has-warning");
-  for (const field of fields) {
-    const td = el("td", {}, fieldInput(row, field, model.properties[field]));
-    if (field in errors) {
-      td.classList.add("invalid");
-      td.title = errors[field];
-    }
-    tr.append(td);
-  }
-  const onclick = () => deleteRow(list, row);
-  tr.append(el("td", {}, el("button", { type: "button", class: "delete", onclick }, "Delete")));
-  return tr;
+function busAttachments(bus) {
+  const attached = attachedTo(bus);
+  if (!attached.length) return [el("p", { class: "hint" }, "Nothing is attached to this bus.")];
+  return [
+    el("h3", {}, "Attached"),
+    el("ul", { class: "attached" }, ...attached.map(([list, row, field]) => clickToSelect(
+      el("li", {}, `${modelFor(list).title} ${row.id}`,
+        TERMINALS[list].length > 1 ? ` (${TERMINAL_TITLES[field]})` : ""), row))),
+    el("p", { class: "hint" }, "The bus goes when the last equipment on it is deleted."),
+  ];
 }
 
 // ---- Results (read-only) ----
@@ -354,13 +393,13 @@ function describe(loc) {
   if (loc.length < 2) return loc[0] ?? "settings";
   const [list, index, field] = loc;
   const id = project[list][index].id;
-  return `${list} row ${index + 1}${id ? ` (${id})` : ""}${field ? `, ${field}` : ""}`;
+  return `${modelFor(list).title} ${id || `#${index + 1}`}${field ? `, ${field}` : ""}`;
 }
 
 async function save() {
   let res;
   try {
-    res = await fetch("/api/project", {
+    res = await fetch(PROJECT_URL, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(project),
@@ -371,7 +410,8 @@ async function save() {
   }
   if (res.status === 422) {
     const detail = (await res.json()).detail;
-    saveErrors = detail.map((e) => ({ where: describe(e.loc), msg: e.msg }));
+    saveErrors = detail.map((e) => ({
+      where: describe(e.loc), msg: e.msg, obj: errorTarget(e.loc)[0] }));
     errorsByObject = new Map();
     for (const { loc, msg } of detail) {
       const [obj, field] = errorTarget(loc);
@@ -401,7 +441,7 @@ async function solve() {
   }
   let body;
   try {
-    const res = await fetch("/api/solve", { method: "POST" });
+    const res = await fetch(`${PROJECT_URL}/solve`, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}, see the server log`);
     body = await res.json();
   } catch (err) {
@@ -410,6 +450,7 @@ async function solve() {
   }
   if (dirty) return; // edited while solving: this result is already stale
   issues = body.issues;
+  lastResult = body.result;
   render();
   if (!body.result) {
     document.getElementById("results").replaceChildren();
@@ -424,10 +465,18 @@ async function solve() {
 }
 
 async function init() {
+  if (!PROJECT_NAME) {
+    document.getElementById("messages").replaceChildren(el("p", { class: "error" },
+      "No project chosen: ", el("a", { href: "/" }, "pick one on the Projects page"), "."));
+    return;
+  }
+  document.getElementById("title").textContent = PROJECT_NAME;
+  document.title = `${PROJECT_NAME} - gridsim`;
   try {
-    const [schemaRes, projectRes] = await Promise.all([fetch("/api/schema"), fetch("/api/project")]);
+    const [schemaRes, projectRes] = await Promise.all([fetch("/api/schema"), fetch(PROJECT_URL)]);
     if (!schemaRes.ok || !projectRes.ok) {
-      throw new Error(`HTTP ${projectRes.status}, see the server log`);
+      const { detail } = await projectRes.json().catch(() => ({})); // 404 or 400: why
+      throw new Error(detail || `HTTP ${projectRes.status}, see the server log`);
     }
     schema = await schemaRes.json();
     ({ project, issues } = await projectRes.json());
@@ -438,7 +487,12 @@ async function init() {
   }
   document.getElementById("save").addEventListener("click", save);
   document.getElementById("solve").addEventListener("click", solve);
+  // Leaving (the Projects link, reload, closing the tab) with unsaved edits asks first.
+  window.addEventListener("beforeunload", (event) => {
+    if (dirty) event.preventDefault();
+  });
   setStatus("All changes saved", "");
+  setupDiagram();
   render();
 }
 

@@ -1,7 +1,8 @@
-"""Command-line interface: `gridsim check` and `gridsim solve`."""
+"""Command-line interface: `gridsim check`, `gridsim solve`, and `gridsim ui`."""
 
 import argparse
 import sys
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -57,7 +58,20 @@ def main(argv: list[str] | None = None) -> int:
     solve_cmd.add_argument("project", help="project file (.db)")
     solve_cmd.add_argument("--out", metavar="RESULT_JSON",
                            help="also write the result as JSON, even when not converged")
+    ui = commands.add_parser(
+        "ui", help="serve the projects in a folder to the browser editor (http://127.0.0.1)")
+    ui.add_argument("--dir", default=".",
+                    help="folder of project .db files (default: the current folder)")
+    ui.add_argument("--port", type=int, default=8000, help="default: 8000")
     args = parser.parse_args(argv)
+
+    if args.command == "ui":
+        if not Path(args.dir).is_dir():
+            return _error(f"not a folder: {args.dir}")
+        from gridsim.ui.__main__ import serve  # imported here so check and solve skip FastAPI
+
+        serve(args.dir, args.port)
+        return EXIT_OK
 
     try:
         project = load_project(args.project)
