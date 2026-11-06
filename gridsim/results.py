@@ -65,9 +65,9 @@ class Violation(BaseModel):
 class Result(BaseModel):
     """One solve (Design.md 7.3). Numbers are unrounded; display code rounds.
 
-    A Result always comes from a solve that ran. When `converged` is False the solver stopped
-    early (Design.md 6.5) and every number is computed from its last voltages: filled in for
-    diagnosis but not a valid solution, so consumers (CLI, UI) must show it as unreliable.
+    A Result always comes from a solve that ran. When `converged` is False the solve has no
+    numbers (Design.md 6.5): buses, branches, generators, violations and unchecked are empty,
+    totals is None, and messages say why it stopped.
 
     Only buses reachable from the slack and in-service branches and generators on them appear.
     `issues` holds validate()'s warnings, then any raised here (q_split_equally).
@@ -76,13 +76,11 @@ class Result(BaseModel):
 
     converged: bool
     iterations: int
-    max_mismatch_mw: float
-    worst_mismatch_bus: str
     issues: list[Issue]
     buses: list[BusResult]
     branches: list[BranchResult]
     generators: list[GeneratorResult]
-    totals: Totals
+    totals: Totals | None  # None when not converged
     violations: list[Violation]
     unchecked: list[str]
     messages: list[str]  # from the solver: why it stopped
@@ -94,8 +92,12 @@ def build_result(project: Project, network: Network,
     """Post-process a solve per Design.md 7.1 and run the 7.2 limit checks.
 
     `ybus` is build_ybus(network); `issues` are validate()'s warnings. A non-converged state
-    is processed the same way, from its last voltages.
+    gives a Result with no numbers.
     """
+    if not state.converged:
+        return Result(converged=False, iterations=state.iterations, issues=list(issues), buses=[],
+                      branches=[], generators=[], totals=None, violations=[], unchecked=[],
+                      messages=list(state.messages))
     ybus_matrix, yf, yt = ybus
     base, v, f, t = network.base_mva, state.V, network.f, network.t
     vm = np.abs(v)
@@ -153,8 +155,6 @@ def build_result(project: Project, network: Network,
     return Result(
         converged=state.converged,
         iterations=state.iterations,
-        max_mismatch_mw=state.max_mismatch_mw,
-        worst_mismatch_bus=state.worst_bus,
         issues=[*issues, *q_split],
         buses=buses,
         branches=branches,

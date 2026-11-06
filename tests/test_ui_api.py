@@ -209,15 +209,14 @@ def test_solve_t2_equals_api_solve(t2):
     }
 
 
-def test_solve_t4_is_not_converged_with_the_mismatch_filled_in(case_db, tmp_path):
+def test_solve_t4_is_not_converged_with_no_numbers(case_db, tmp_path):
     path = case_db("t4")
     res = TestClient(create_app(tmp_path)).post("/api/projects/t4/solve")
     assert res.status_code == 200
     result = res.json()["result"]
     assert result["converged"] is False
-    assert result["max_mismatch_mw"] > load_project(path).tolerance_mw
-    assert result["worst_mismatch_bus"] in {"b2", "b3", "b4"}
     assert result["messages"]
+    assert (result["buses"], result["branches"], result["totals"]) == ([], [], None)
     assert result == solve(load_project(path)).model_dump()
 
 

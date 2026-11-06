@@ -159,20 +159,19 @@ function svgEl(tag, attrs = {}, ...children) {
 }
 
 // Calculated labels (Design.md 10.10): bus voltages, branch loading, and violations of the last
-// Solve, by element id. Violations are not coloured when the solve did not converge.
+// Solve, by element id. A non-converged result has none.
 function resultLabels() {
   if (!lastResult) return null;
   return {
-    unreliable: !lastResult.converged,
     buses: new Map(lastResult.buses.map((b) => [b.id, b])),
     branches: new Map(lastResult.branches.map((b) => [b.id, b])),
-    violations: new Set(lastResult.converged ? lastResult.violations.map((v) => v.element) : []),
+    violations: new Set(lastResult.violations.map((v) => v.element)),
   };
 }
 
-// A calculated value: its own colour (grey when unreliable), text only, never an input.
+// A calculated value: its own colour, text only, never an input.
 function resultText(x, y, text) {
-  return svgEl("text", { x, y, class: calc.unreliable ? "result unreliable" : "result" }, text);
+  return svgEl("text", { x, y, class: "result" }, text);
 }
 
 // The branch's loading label, or nothing for an unrated branch or when there is no result.

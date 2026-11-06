@@ -53,8 +53,7 @@ def test_solve_t3_prints_tables_and_totals(case_db, capsys):
     assert main(["solve", str(path)]) == 0
     out = capsys.readouterr().out
     result = solve(load_project(path))
-    assert out.splitlines()[0].startswith("Converged in")
-    assert f"max mismatch {result.max_mismatch_mw:.2e} MW at bus" in out  # scientific notation
+    assert out.splitlines()[0] == f"Converged in {result.iterations} iterations."
     for header in ["V (pu)", "V (kV)", "angle (deg)", "P from (MW)", "Q from (MVAr)",
                    "P to (MW)", "Q to (MVAr)", "loss (MW)", "I from (A)", "I to (A)",
                    "loading (%)", "P (MW)", "Q (MVAr)"]:
@@ -115,11 +114,11 @@ def test_solve_t4_not_converged(case_db, tmp_path, capsys):
     assert main(["solve", str(case_db("t4")), "--out", str(out_path)]) == 3
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.strip()]
-    assert lines[0].startswith("NOT CONVERGED")
-    assert re.search(r"max mismatch \d\.\d{2}e[+-]\d{2} MW at bus b\d", out)
-    assert "unreliable" in out
-    assert "Totals" not in out
-    assert "generation" not in rows(out)
+    assert lines[0] == "NOT CONVERGED: no results"
+    assert re.fullmatch(r"Stopped after \d+ iterations\.", lines[1])
+    for title in ["Buses", "Branches", "Generators", "Totals", "Violations", "Unchecked"]:
+        assert title not in out
+    assert "Warnings: none" in out
     assert json.loads(out_path.read_text())["converged"] is False
 
 

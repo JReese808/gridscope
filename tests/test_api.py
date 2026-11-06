@@ -1,7 +1,6 @@
 """Public solve() entry point (Design.md sections 4, 6.5, 7.3)."""
 
 import json
-import math
 
 import pytest
 
@@ -12,14 +11,10 @@ def test_t4_returns_not_converged_without_raising(load_case):
     project = load_case("t4")
     result = solve(project)
     assert not result.converged
-    assert math.isfinite(result.max_mismatch_mw)
-    assert result.max_mismatch_mw > project.tolerance_mw
-    assert result.worst_mismatch_bus in [b.id for b in result.buses]
     assert result.messages
-    # The full result is still built from the last voltages (section 6.5).
-    assert [b.id for b in result.buses] == ["b1", "b2", "b3", "b4"]
-    assert [br.id for br in result.branches] == ["lA", "lB", "lC", "t1"]
-    assert [g.id for g in result.generators] == ["g1"]
+    # Status only: no numbers from a solve that did not converge (section 6.5).
+    assert (result.buses, result.branches, result.generators) == ([], [], [])
+    assert (result.violations, result.unchecked, result.totals) == ([], [], None)
 
 
 def test_validation_error_raises_before_solving(load_case):
@@ -51,8 +46,8 @@ def test_result_json_round_trip(load_case):
     assert Result.model_validate_json(text) == result
     data = json.loads(text)
     assert list(data) == [
-        "converged", "iterations", "max_mismatch_mw", "worst_mismatch_bus", "issues", "buses",
-        "branches", "generators", "totals", "violations", "unchecked", "messages",
+        "converged", "iterations", "issues", "buses", "branches", "generators", "totals",
+        "violations", "unchecked", "messages",
     ]
     assert data["branches"][0]["loading_pct"] is None
     assert data["unchecked"] == ["lA"]

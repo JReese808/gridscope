@@ -15,7 +15,7 @@ core package.
 | `static/editor.html` | Editor skeleton: header (Projects link, name, Save, Solve, status), `#palette`, `#canvas` (SVG), `#panel`, then `#messages`, `#settings`, `#results` |
 | `static/diagram.js` | The canvas: drawing, palette drop, drag, bus merge, delete, disconnect, selection, issue outlines, result labels. Loaded first; shares `app.js`'s globals |
 | `static/app.js` | Project state, property panel, settings, issues list, save, solve, results tables |
-| `static/style.css` | Minimal styling: one colour per shape type; error and warning colours; results background, NOT CONVERGED banner, unreliable hatching |
+| `static/style.css` | Minimal styling: one colour per shape type; error and warning colours; results background, NOT CONVERGED banner |
 
 API (the server reads the file on every GET and POST and writes it on every successful PUT).
 A project `{name}` is a file stem in the folder: non-empty, no `/` or `\`, not starting with
@@ -61,20 +61,19 @@ Diagram notes (`diagram.js`, Design.md 10.6 and 10.7):
 - Solve: if `dirty`, save first and stop if the save fails (422 or otherwise); a result that
   arrives after an edit is dropped. Solve issues replace `issues` and go through `render()`.
 - Results: the canvas shows each bus's pu and kV and each rated branch's loading %, in their
-  own colour, with violations red; not converged, the labels are grey and italic and nothing
-  is red. `renderResults()` fills `#results` with text only, never inputs: "Calculated
-  (read-only)", the convergence line, then bus, branch, generator, totals, violations, and
-  unchecked tables. Not converged: a red banner first, tables hatched and tagged
-  "unreliable", totals hidden. A blocked solve leaves both empty.
+  own colour, with violations red. `renderResults()` fills `#results` with text only, never
+  inputs: "Calculated (read-only)", the convergence line, then bus, branch, generator, totals,
+  violations, and unchecked tables. A non-converged result has no numbers: a red banner with
+  the iteration count and messages, and no tables or canvas labels. A blocked solve leaves
+  both empty.
 - Result rounding is shared with the CLI so both show the same digits: `DECIMALS` by unit
-  (pu 4, kV 3, deg 2, MW and MVAr 3, A 1, % 1, as Python's `f"{x:.Nf}"`), and the max
-  mismatch as Python's `f"{x:.2e}"` (`fmtMismatch`).
+  (pu 4, kV 3, deg 2, MW and MVAr 3, A 1, % 1, as Python's `f"{x:.Nf}"`).
 
 Rules:
 - FastAPI + uvicorn serving plain HTML, JavaScript, and CSS: no framework, no build step.
 - Import only the public API from `gridsim.api`.
 - Bind to 127.0.0.1, no authentication. Launch with `gridsim ui [--dir DIR]`.
 - Never let calculated values be edited; show units on every number and column header.
-- Show a non-converged result as unreliable.
+- Show a non-converged result as NOT CONVERGED, never as a normal answer.
 - No JS test runner exists: TestClient tests cover the server, and the Design.md 10.11
   checklist covers the page.
