@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridsim"
+version = "0.1.0"
+description = "Steady-state power grid load-flow simulator"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "pydantic>=2",
+    "fastapi",
+    "uvicorn",
+]
+
+[project.scripts]
+gridsim = "gridsim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gridsim*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+gridsim = ["ui/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

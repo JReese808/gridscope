@@ -1,0 +1,13 @@
+# Dev venv: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Runtime
+numpy==2.4.6
+pydantic==2.13.5
+fastapi==0.142.2
+uvicorn==0.54.0
+# Dev tools
+pytest==9.1.1
+ruff==0.16.10
+httpx==0.28.1
+pandapower==3.5.5
+# The gridsim package itself, editable
+-e .
