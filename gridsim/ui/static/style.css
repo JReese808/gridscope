@@ -62,19 +62,6 @@ main section {
 }
 .banner strong { display: block; margin-bottom: 4px; font-size: 18px; }
 #results .banner p { margin: 2px 0; }
-.tag {
-  padding: 0 6px;
-  font-size: 12px;
-  color: #fff;
-  background: var(--error);
-  border-radius: 9px;
-}
-/* Numbers of a non-converged solve: greyed and hatched, row highlights still show through */
-table.unreliable td {
-  color: var(--muted);
-  background-image: repeating-linear-gradient(
-    45deg, transparent 0 6px, rgba(0, 0, 0, 0.07) 6px 12px);
-}
 
 .unit { color: var(--muted); font-weight: normal; }
 .muted { color: var(--muted); }
@@ -141,9 +128,8 @@ main.start { max-width: 640px; }
   stroke-width: 3.5;
 }
 #canvas .line.selected line:not(.hit) { stroke: #0b3d91; stroke-width: 4; }
-/* Calculated labels of the last Solve: their own colour; grey and italic when unreliable */
+/* Calculated labels of the last Solve: their own colour */
 #canvas text.result { fill: #0b5cad; font-weight: 600; }
-#canvas text.result.unreliable { fill: #9aa1a9; font-style: italic; }
 #canvas .violation circle, #canvas .violation polygon, #canvas .violation line:not(.hit) {
   stroke: var(--error);
 }

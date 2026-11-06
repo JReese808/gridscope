@@ -23,7 +23,6 @@ const OTHER_UNITS = {
   max_iterations: "count",
 };
 // Decimals for result numbers by unit, shared with the CLI so the two show the same numbers.
-// The max mismatch is the exception: scientific notation (fmtMismatch).
 const DECIMALS = { pu: 4, kV: 3, deg: 2, MW: 3, MVAr: 3, A: 1, "%": 1 };
 const VIOLATION_UNITS = {
   voltage_low: "pu", voltage_high: "pu", overload: "%", gen_p_low: "MW", gen_p_high: "MW",
@@ -312,50 +311,43 @@ function busAttachments(bus) {
 
 // ---- Results (read-only) ----
 
-// Calculated values are text, never inputs. A non-converged result gets a red banner first,
-// its tables are marked unreliable, and its totals are hidden.
+// Calculated values are text, never inputs. A non-converged result has no numbers: only a red
+// banner with the reason.
 function renderResults(result) {
-  const converged = result.converged;
-  const flagged = new Set(result.violations.map((v) => v.element));
-  const line = `${converged ? "Converged in" : "Stopped after"} ${result.iterations} ` +
-    `iterations; max mismatch ${fmtMismatch(result.max_mismatch_mw)} MW ` +
-    `at bus ${result.worst_mismatch_bus}.`;
   const parts = [el("h2", {}, "Calculated (read-only)")];
-  if (converged) {
-    parts.push(el("p", {}, line));
-  } else {
+  if (!result.converged) {
     parts.push(el("div", { class: "banner" },
-      el("strong", {}, "NOT CONVERGED: results unreliable"),
-      el("p", {}, line), ...result.messages.map((m) => el("p", {}, m))));
+      el("strong", {}, "NOT CONVERGED: no results"),
+      el("p", {}, `Stopped after ${result.iterations} iterations.`),
+      ...result.messages.map((m) => el("p", {}, m))));
+    document.getElementById("results").replaceChildren(...parts);
+    return;
   }
-  const unreliable = !converged;
+  const flagged = new Set(result.violations.map((v) => v.element));
   parts.push(
-    ...resultTable("Buses", ["id", "v_pu", "v_kv", "angle_deg"], result.buses, unreliable, flagged),
-    ...resultTable("Branches", BRANCH_COLUMNS, result.branches, unreliable, flagged),
-    ...resultTable("Generators", ["id", "p_mw", "q_mvar"], result.generators, unreliable, flagged),
-    ...(converged
-      ? resultTable("Totals", TOTALS_COLUMNS, [result.totals], false)
-      : [el("h3", {}, "Totals"), el("p", {}, "Hidden: the solve did not converge.")]),
+    el("p", {}, `Converged in ${result.iterations} iterations.`),
+    ...resultTable("Buses", ["id", "v_pu", "v_kv", "angle_deg"], result.buses, flagged),
+    ...resultTable("Branches", BRANCH_COLUMNS, result.branches, flagged),
+    ...resultTable("Generators", ["id", "p_mw", "q_mvar"], result.generators, flagged),
+    ...resultTable("Totals", TOTALS_COLUMNS, [result.totals]),
     ...resultTable("Violations", ["kind", "element", "value", "limit"],
-      result.violations.map(violationRow), unreliable),
+      result.violations.map(violationRow)),
     ...resultTable("Unchecked branches (no rating)", ["id"],
-      result.unchecked.map((id) => ({ id })), false),
+      result.unchecked.map((id) => ({ id }))),
   );
   document.getElementById("results").replaceChildren(...parts);
 }
 
 // A heading and a table, or "None." when there are no rows. Rows whose id has a violation
 // are highlighted.
-function resultTable(title, columns, rows, unreliable, flagged = new Set()) {
+function resultTable(title, columns, rows, flagged = new Set()) {
   const heading = el("h3", {}, title);
-  if (unreliable) heading.append(" ", el("span", { class: "tag" }, "unreliable"));
   if (!rows.length) return [heading, el("p", {}, "None.")];
   const head = el("tr", {}, ...columns.map((c) => el("th", unitFor(c) ? { class: "num" } : {},
     ...label(c))));
   const body = rows.map((row) => el("tr", flagged.has(row.id) ? { class: "violation" } : {},
     ...columns.map((c) => resultCell(row, c))));
-  const table = el("table", unreliable ? { class: "unreliable" } : {},
-    el("thead", {}, head), el("tbody", {}, ...body));
+  const table = el("table", {}, el("thead", {}, head), el("tbody", {}, ...body));
   return [heading, el("div", { class: "scroll" }, table)];
 }
 
@@ -374,12 +366,6 @@ function resultCell(row, field) {
 
 function fmt(value, unit) {
   return value.toFixed(DECIMALS[unit]);
-}
-
-// Python's f"{x:.2e}", as the CLI prints it: toExponential(2) gives "8.60e-5", so pad the
-// exponent to two digits: "8.60e-05".
-function fmtMismatch(mw) {
-  return mw.toExponential(2).replace(/e([+-])(\d)$/, (_, sign, digit) => `e${sign}0${digit}`);
 }
 
 // ---- Server ----
@@ -460,7 +446,7 @@ async function solve() {
     setStatus("Solved: results below", "");
   } else {
     renderResults(body.result);
-    setStatus("NOT CONVERGED: results unreliable", "error");
+    setStatus("NOT CONVERGED: no results", "error");
   }
 }
 

@@ -4,10 +4,10 @@ numpy==2.4.6
 pydantic==2.13.5
 fastapi==0.142.2
 uvicorn==0.54.0
+pandapower==3.5.5
 # Dev tools
 pytest==9.1.1
 ruff==0.16.10
 httpx==0.28.1
-pandapower==3.5.5
 # The gridsim package itself, editable
 -e .

@@ -3,11 +3,10 @@
 import math
 from typing import Literal
 
-import numpy as np
+from pandapower import pandapowerNet
 from pydantic import BaseModel
 
 from gridsim.model import Project
-from gridsim.network import Network
 from gridsim.solver import SolveState
 from gridsim.validate import Issue
 
@@ -65,9 +64,9 @@ class Violation(BaseModel):
 class Result(BaseModel):
     """One solve (Design.md 7.3). Numbers are unrounded; display code rounds.
 
-    A Result always comes from a solve that ran. When `converged` is False the solver stopped
-    early (Design.md 6.5) and every number is computed from its last voltages: filled in for
-    diagnosis but not a valid solution, so consumers (CLI, UI) must show it as unreliable.
+    A Result always comes from a solve that ran. When `converged` is False the solve has no
+    numbers (Design.md 6.5): buses, branches, generators, violations and unchecked are empty,
+    totals is None, and messages say why it stopped.
 
     Only buses reachable from the slack and in-service branches and generators on them appear.
     `issues` holds validate()'s warnings, then any raised here (q_split_equally).
@@ -76,68 +75,76 @@ class Result(BaseModel):
 
     converged: bool
     iterations: int
-    max_mismatch_mw: float
-    worst_mismatch_bus: str
     issues: list[Issue]
     buses: list[BusResult]
     branches: list[BranchResult]
     generators: list[GeneratorResult]
-    totals: Totals
+    totals: Totals | None  # None when not converged
     violations: list[Violation]
     unchecked: list[str]
     messages: list[str]  # from the solver: why it stopped
 
 
-def build_result(project: Project, network: Network,
-                 ybus: tuple[np.ndarray, np.ndarray, np.ndarray], state: SolveState,
+def build_result(project: Project, net: pandapowerNet, state: SolveState,
                  issues: list[Issue]) -> Result:
     """Post-process a solve per Design.md 7.1 and run the 7.2 limit checks.
 
-    `ybus` is build_ybus(network); `issues` are validate()'s warnings. A non-converged state
-    is processed the same way, from its last voltages.
+    `net` is to_pandapower(project) after run_load_flow; `issues` are validate()'s warnings. A
+    non-converged state gives a Result with no numbers.
     """
-    ybus_matrix, yf, yt = ybus
-    base, v, f, t = network.base_mva, state.V, network.f, network.t
-    vm = np.abs(v)
+    if not state.converged:
+        return Result(converged=False, iterations=state.iterations, issues=list(issues), buses=[],
+                      branches=[], generators=[], totals=None, violations=[], unchecked=[],
+                      messages=list(state.messages))
 
-    buses = [
-        BusResult(id=bus_id, v_pu=m, v_kv=m * kv, angle_deg=a)
-        for bus_id, m, kv, a in zip(network.bus_ids, vm.tolist(), network.nominal_kv.tolist(),
-                                    np.degrees(np.angle(v)).tolist(), strict=True)
-    ]
+    def res(element_id: str):
+        table, i = net["gridsim_index"][element_id]
+        return net[f"res_{table}"].loc[i]
 
-    s_f = v[f] * np.conj(yf @ v) * base  # MVA entering each branch at its f end
-    s_t = v[t] * np.conj(yt @ v) * base
-    loss = s_f + s_t
-    i_f = np.abs(s_f) * 1000 / (math.sqrt(3) * vm[f] * network.nominal_kv[f])  # A
-    i_t = np.abs(s_t) * 1000 / (math.sqrt(3) * vm[t] * network.nominal_kv[t])
-    loading = np.maximum(np.abs(s_f), np.abs(s_t)) / network.rating_mva * 100  # NaN if unrated
-    branches = [
-        BranchResult(id=id_, kind=kind, p_from_mw=sf.real, q_from_mvar=sf.imag,
-                     p_to_mw=st.real, q_to_mvar=st.imag, loss_mw=ls.real, loss_mvar=ls.imag,
-                     i_from_a=i_from, i_to_a=i_to, loading_pct=None if math.isnan(pct) else pct)
-        for id_, kind, sf, st, ls, i_from, i_to, pct in zip(
-            network.element_id, network.kind, s_f.tolist(), s_t.tolist(), loss.tolist(),
-            i_f.tolist(), i_t.tolist(), loading.tolist(), strict=True)
-    ]
+    # pandapower leaves buses with no in-service path to the slack as NaN: excluded.
+    buses = []
+    for b in project.buses:
+        r = res(b.id)
+        if not math.isnan(r.vm_pu):
+            buses.append(BusResult(id=b.id, v_pu=r.vm_pu, v_kv=r.vm_pu * b.nominal_kv,
+                                   angle_deg=r.va_degree))
+    solved = {b.id for b in buses}
 
-    # Generation each bus supplies = calculated injection + its load. compile_network has
-    # already required every in-service load and generator to sit on a network bus.
-    s_load = np.zeros(len(v), dtype=complex)  # MVA consumed per bus
+    # (kind, element, from bus, rating, from and to column tags); lines, then transformers.
+    ends = [("line", ln, ln.from_bus, ln.rating_mva, "from", "to") for ln in project.lines]
+    ends += [("transformer", tr, tr.hv_bus, tr.rating_mva, "hv", "lv")
+             for tr in project.transformers]
+    branches = []
+    for kind, element, from_bus, rating, f, t in ends:
+        if not element.in_service or from_bus not in solved:
+            continue  # a branch with one end solved has both ends solved
+        r = res(element.id)
+        s_f = complex(r[f"p_{f}_mw"], r[f"q_{f}_mvar"])  # MVA entering at the from end
+        s_t = complex(r[f"p_{t}_mw"], r[f"q_{t}_mvar"])
+        loss = s_f + s_t
+        branches.append(BranchResult(
+            id=element.id, kind=kind, p_from_mw=s_f.real, q_from_mvar=s_f.imag,
+            p_to_mw=s_t.real, q_to_mvar=s_t.imag, loss_mw=loss.real, loss_mvar=loss.imag,
+            i_from_a=r[f"i_{f}_ka"] * 1000, i_to_a=r[f"i_{t}_ka"] * 1000,
+            loading_pct=None if rating is None else max(abs(s_f), abs(s_t)) / rating * 100))
+
+    # Generation each bus supplies = its load - its net consumption (res_bus p_mw, q_mvar).
+    # validate() has already required every in-service load and generator to sit on a solved bus.
+    s_load = {}  # bus id -> MVA consumed
     for ld in project.loads:
         if ld.in_service:
             q_mvar = ld.p_mw * math.tan(math.acos(ld.power_factor))  # lagging, as in network.py
-            s_load[network.bus_index[ld.bus]] += complex(ld.p_mw, q_mvar)
-    s_gen = (v * np.conj(ybus_matrix @ v) * base + s_load).tolist()
+            s_load[ld.bus] = s_load.get(ld.bus, 0) + complex(ld.p_mw, q_mvar)
 
     in_service = [g for g in project.generators if g.in_service]
     on_bus = {}  # bus id -> its in-service generators, in list order
     for g in in_service:
         on_bus.setdefault(g.bus, []).append(g)
-    slack_gens = on_bus[network.bus_ids[network.slack]]
+    slack_gens = on_bus[next(b.id for b in project.buses if b.is_slack)]
     generators = []
     for g in in_service:
-        s = s_gen[network.bus_index[g.bus]]
+        r = res(g.bus)
+        s = s_load.get(g.bus, 0) - complex(r.p_mw, r.q_mvar)
         p_mw = g.p_mw  # PV generators and the other slack generators keep their p_mw
         if g is slack_gens[0]:
             p_mw = s.real - sum(other.p_mw for other in slack_gens[1:])
@@ -153,8 +160,6 @@ def build_result(project: Project, network: Network,
     return Result(
         converged=state.converged,
         iterations=state.iterations,
-        max_mismatch_mw=state.max_mismatch_mw,
-        worst_mismatch_bus=state.worst_bus,
         issues=[*issues, *q_split],
         buses=buses,
         branches=branches,
@@ -162,10 +167,10 @@ def build_result(project: Project, network: Network,
         totals=Totals(
             gen_mw=sum(g.p_mw for g in generators),
             gen_mvar=sum(g.q_mvar for g in generators),
-            load_mw=float(s_load.real.sum()),
-            load_mvar=float(s_load.imag.sum()),
-            loss_mw=float(loss.real.sum()),
-            loss_mvar=float(loss.imag.sum()),
+            load_mw=sum(s.real for s in s_load.values()),
+            load_mvar=sum(s.imag for s in s_load.values()),
+            loss_mw=sum(br.loss_mw for br in branches),
+            loss_mvar=sum(br.loss_mvar for br in branches),
         ),
         violations=_violations(project, buses, branches, generators),
         unchecked=[br.id for br in branches if br.loading_pct is None],

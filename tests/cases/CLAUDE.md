@@ -14,7 +14,8 @@ script after `gridsim.io.SCHEMA_SQL` into a temporary `.db` (see `case_db` / `lo
 | `tap_2bus.sql` | A 69/13.8 kV transformer on tap 0.95 feeding one load; also solved in closed form in `tests/test_reference.py` |
 | `t5_<seed>.sql` | T5: seeded random meshed grids, 10 to 28 buses, one or two voltage levels, tap 1.0. Written by `tests/reference/random_grid.py`; do not edit by hand |
 
-`<case>.expected.json` holds pandapower's results for each script, plus `t4.expected.json`
+`<case>.expected.json` holds pandapower's results for each script (regression snapshots,
+since gridsim solves with the same converter), plus `t4.expected.json`
 (`{"converged": false}`). `tests/test_reference.py` compares against them. Never edit them by
 hand: regenerate them as described in `tests/reference/CLAUDE.md`.
 

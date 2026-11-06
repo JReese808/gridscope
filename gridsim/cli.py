@@ -27,7 +27,7 @@ exit codes:
   0  OK (warnings and limit violations still exit 0)
   1  project file unreadable or invalid (validation errors), or --out not writable
   2  usage error
-  3  solve did not converge: the printed numbers are unreliable
+  3  solve did not converge: no results
 """
 
 # Display rounding, shared with the UI so both show the same numbers: pu 4 decimals, kV 3,
@@ -124,15 +124,14 @@ def _print_issues(issues: list[Issue]) -> None:
 
 
 def _print_result(r: Result) -> None:
-    mismatch = f"max mismatch {r.max_mismatch_mw:.2e} MW at bus {r.worst_mismatch_bus}"
-    if r.converged:
-        print(f"Converged in {r.iterations} iterations; {mismatch}.")
-    else:
-        print("NOT CONVERGED: results unreliable")
-        print(f"Stopped after {r.iterations} iterations; {mismatch}.")
+    if not r.converged:  # no numbers to print: the reason, then the warnings
+        print("NOT CONVERGED: no results")
+        print(f"Stopped after {r.iterations} iterations.")
         for message in r.messages:
             print(message)
-        print("The numbers below come from the last iteration, not a solution. Do not use them.")
+        _print_warnings(r.issues)
+        return
+    print(f"Converged in {r.iterations} iterations.")
 
     _section("Buses")
     _table(["id", "V (pu)", "V (kV)", "angle (deg)"],
@@ -151,13 +150,12 @@ def _print_result(r: Result) -> None:
     _table(["id", "P (MW)", "Q (MVAr)"],
            [[g.id, f"{g.p_mw:.3f}", f"{g.q_mvar:.3f}"] for g in r.generators])
 
-    if r.converged:  # not converged: the NOT CONVERGED block stands in place of the totals
-        t = r.totals
-        _section("Totals")
-        _table(["total", "P (MW)", "Q (MVAr)"],
-               [["generation", f"{t.gen_mw:.3f}", f"{t.gen_mvar:.3f}"],
-                ["load", f"{t.load_mw:.3f}", f"{t.load_mvar:.3f}"],
-                ["losses", f"{t.loss_mw:.3f}", f"{t.loss_mvar:.3f}"]])
+    t = r.totals
+    _section("Totals")
+    _table(["total", "P (MW)", "Q (MVAr)"],
+           [["generation", f"{t.gen_mw:.3f}", f"{t.gen_mvar:.3f}"],
+            ["load", f"{t.load_mw:.3f}", f"{t.load_mvar:.3f}"],
+            ["losses", f"{t.loss_mw:.3f}", f"{t.loss_mvar:.3f}"]])
 
     print()
     if r.violations:
@@ -173,11 +171,14 @@ def _print_result(r: Result) -> None:
 
     print()
     print(f"Unchecked branches (no rating): {', '.join(r.unchecked) or 'none'}")
+    _print_warnings(r.issues)
 
+
+def _print_warnings(issues: list[Issue]) -> None:
     print()
-    if r.issues:
+    if issues:
         print("Warnings")
-        _print_issues(r.issues)
+        _print_issues(issues)
     else:
         print("Warnings: none")
 
