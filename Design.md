@@ -84,7 +84,7 @@ Phase 1 is a Python package with a command-line interface and a small local web 
 
 Warnings travel with the result; errors stop before anything is compiled. The shaded core is what later phases reuse unchanged.
 
-**Stack.** Python 3.11+, numpy, and pydantic for the file schema. Dense numpy matrices are fine for Phase 1 grids (under about 300 buses); keep matrix construction inside `ybus.py` and `solver.py` so it can move to `scipy.sparse` later. Project storage uses the standard-library `sqlite3` module, with no ORM. The UI uses FastAPI and uvicorn, serving plain HTML, JavaScript, and CSS with no build step. Dev dependencies: pytest, ruff, httpx (for FastAPI's TestClient), and pandapower (reference results only, never imported by the package).
+**Stack.** Python 3.11+, pydantic for the file schema, and pandapower for the load flow: gridsim converts a project into a pandapower net and runs pandapower's Newton-Raphson (section 6). Project storage uses the standard-library `sqlite3` module, with no ORM. The UI uses FastAPI and uvicorn, serving plain HTML, JavaScript, and CSS with no build step. Dev dependencies: pytest, ruff, and httpx (for FastAPI's TestClient).
 
 **Package layout.**
 
@@ -93,10 +93,9 @@ Warnings travel with the result; errors stop before anything is compiled. The sh
 | `model.py` | Pydantic models for the project file (section 5) and single-field checks | — |
 | `io.py` | Load and save projects in SQLite (section 5.7); write result JSON; check `schema_version` via `PRAGMA user_version` | model |
 | `validate.py` | Cross-object checks before solving (section 7.4); returns a list of issues | model |
-| `network.py` | Compile a project into a per-unit `Network`: bus index, bus types, specified power, branch arrays | model |
-| `ybus.py` | Build the bus admittance matrix and branch-end matrices from a `Network` | network |
-| `solver.py` | Newton-Raphson; returns bus voltages and convergence data | network, ybus |
-| `results.py` | Flows, losses, currents, loading, generator outputs, limit checks; builds the `Result` | network, ybus |
+| `network.py` | Convert a project into a pandapower net (section 6.1) | model |
+| `solver.py` | Run pandapower's Newton-Raphson on the net; returns convergence data | — |
+| `results.py` | Flows, losses, currents, loading, generator outputs, limit checks from pandapower's result tables; builds the `Result` | model, solver |
 | `api.py` | Public entry points: `load_project`, `validate`, `solve` | all above |
 | `cli.py` | `gridsim check`, `gridsim solve`, and `gridsim ui` (launches the UI, section 10.2) commands | api |
 | `ui/` | FastAPI app plus static HTML/JS pages: start page and diagram editor (section 10; originally chunks 9a and 9b) | api |
@@ -112,10 +111,10 @@ def solve(project: Project, options: SolveOptions | None = None) -> Result: ...
 
 **Design decisions that keep later phases cheap:**
 
-1. `solver.py` and `ybus.py` know nothing about files, the database, or component types. They see only per-unit arrays from `network.py`.
-2. The Ybus builder takes a generic branch list (from, to, r, x, tap) plus a shunt admittance per bus. Phase 1 shunts are all zero; Phase 3 motors and source impedances become extra entries in these lists with no solver change.
-3. Bus types (slack, PV, PQ) are computed by `network.py` on every solve and never stored in the project file. Phase 3 needs to change them temporarily.
-4. `Network` is a plain dataclass that can be deep-copied. Phase 2 studies copy it, modify it, and solve it.
+1. `network.py` is the only module that maps our components to pandapower elements. `solver.py` only runs the load flow on a net, and knows nothing about files, the database, or component types.
+2. New equipment becomes extra pandapower elements in `network.py`: Phase 3 motors and source impedances become shunts (`create_shunt`) and branches, with no solver change.
+3. Bus types (slack, PV, PQ) are never stored in the project file: pandapower derives them from the net on every solve (section 6.3). Phase 3 needs to change them temporarily, which it does by editing the net.
+4. The pandapower net can be deep-copied. Phase 2 studies copy it, modify it, and solve it.
 
 ## 5. Phase 1 data model
 
@@ -246,36 +245,28 @@ INSERT INTO transformer (id, name, hv_bus, lv_bus, rating_mva, z_pct, x_r)
 
 ## 6. Phase 1 solver
 
-The solver finds the voltage magnitude and angle at every bus; once those are known, every flow follows from the branch impedances. It uses Newton-Raphson, the standard method, which usually converges in three to six iterations.
+The solver finds the voltage magnitude and angle at every bus; once those are known, every flow follows from the branch impedances. gridsim converts the project into a pandapower net and runs pandapower's Newton-Raphson load flow, the standard method, which usually converges in three to six iterations.
 
-### 6.1 Compiling the network (`network.py`)
+### 6.1 Converting to pandapower (`network.py`)
 
-1. Keep in-service components only. Index the buses 0 to n−1 in file order.
-2. Convert each line to per-unit on the base of its `from_bus`:
+`to_pandapower(project)` builds a net with `sn_mva = base_mva`. Every component becomes a pandapower element named after its id, and `net["gridsim_index"]` maps each id to its (table, index). Out-of-service components are created with `in_service=False`. pandapower converts line ohms and nameplate %Z to per-unit itself.
 
-```latex
-z_{line} = \frac{(r_{\Omega/km} + j\,x_{\Omega/km}) \cdot length_{km}}{kV_{nominal}^2 / MVA_{base}}
-```
+| Our component | pandapower call | Notes |
+| --- | --- | --- |
+| Bus | `create_bus(vn_kv=nominal_kv)` | — |
+| Slack generator (the first in-service generator on the slack bus) | `create_ext_grid(vm_pu)` | — |
+| Other generator | `create_gen(p_mw, vm_pu)` | — |
+| Load | `create_load(p_mw, q_mvar)` | Q from the power factor, lagging: Q = P · tan(acos(pf)) |
+| Line | `create_line_from_parameters(length_km, r_ohm_per_km, x_ohm_per_km, c_nf_per_km=0, max_i_ka=99)` | No line charging. `max_i_ka` is unused: loading comes from `rating_mva` (section 7.1) |
+| Transformer | `create_transformer_from_parameters(sn_mva=rating_mva, vn_hv_kv, vn_lv_kv, vk_percent=z_pct, vkr_percent=z_pct/√(1+x_r²), pfe_kw=0, i0_percent=0)` | Tap: section 6.2 |
 
-3. Convert each transformer from nameplate to the system base:
+Every generator's `vm_pu` is the setpoint of the first in-service generator on its bus (section 6.3).
 
-```latex
-|z_{sys}| = \frac{z_{pct}}{100} \cdot \frac{MVA_{base}}{MVA_{rating}}, \qquad r = \frac{|z_{sys}|}{\sqrt{1 + (x/r)^2}}, \qquad x = r \cdot (x/r)
-```
+### 6.2 Transformer tap
 
-4. Store every branch in one set of arrays: `f` (from bus index), `t` (to bus index), `z` (complex pu), `tap`, `rating_mva`, `element_id`, `kind`. For a transformer, `f` is the HV bus. For a line, `tap` is 1.0.
-5. Store a shunt admittance per bus, `y_sh` (complex pu). All zero in Phase 1.
-6. Sum generation and load per bus and compute specified power in pu: P = (ΣP\_gen − ΣP\_load) / base\_mva and Q = −ΣQ\_load / base\_mva. Generator Q is unknown and solved for.
+The tap is an ideal ratio on the HV side, with the series impedance fixed in per-unit on the LV side of it, so with no load the LV voltage is tap × the HV voltage. In admittance terms, with y = 1/z and tap a: Y\_ff = a²y, Y\_tt = y, Y\_ft = Y\_tf = −a·y. Physically that is a tap on the HV winding, so the converter uses a pandapower HV-side tap, which changes only the ratio and matches this model exactly: `tap_side="hv"`, `tap_neutral=0`, `tap_pos=1`, `tap_step_percent=(1/tap−1)×100`, `tap_changer_type="Ratio"`. pandapower ignores a tap unless `tap_changer_type` is set.
 
-### 6.2 Bus admittance matrix (`ybus.py`)
-
-Each branch with series admittance y = 1/z and tap a adds four entries (f = from bus, t = to bus):
-
-```latex
-Y_{ff} \mathrel{+}= a^2 y, \qquad Y_{tt} \mathrel{+}= y, \qquad Y_{ft} \mathrel{-}= a\,y, \qquad Y_{tf} \mathrel{-}= a\,y
-```
-
-Each bus shunt adds y\_sh to its diagonal entry. For a line (a = 1) this is the ordinary series-impedance stamp. For a transformer, the tap is an ideal ratio on the HV side, so with no load the LV voltage is a × the HV voltage. Also build the branch-end matrices `Yf` and `Yt` (one row per branch), which give the current entering each branch end: I\_f = Yf·V and I\_t = Yt·V. They are needed for flows in section 7.
+Do not use an LV-side tap (`tap_side="lv"`, step (tap−1)×100). It gives the same no-load ratio, but pandapower also refers %Z to the tapped voltage and scales r and x by tap². On `t2_tap` at tap 1.05 that moves a bus by 2.5e-3 pu. The model is also checked against a closed-form two-bus solution (section 8.1).
 
 ### 6.3 Bus types
 
@@ -285,49 +276,27 @@ Each bus shunt adds y\_sh to its diagonal entry. For a line (a = 1) this is the 
 | PV | Any other bus with an in-service generator | Net P and voltage magnitude (setpoint) | Angle, and the generators' Q |
 | PQ | All other buses | Net P and Q | Voltage magnitude and angle |
 
-If generators on one bus have different setpoints, use the first and add a warning. A bus with only branches on it is a PQ bus with zero net power.
+pandapower derives the types from the net: the ext\_grid's bus is the slack, any other bus with an in-service gen is PV, and the rest are PQ. If generators on one bus have different setpoints, the first in-service one is used for all of them, because pandapower refuses different setpoints on one bus, and validation adds a warning. A bus with only branches on it is a PQ bus with zero net power. A bus with no in-service path to the slack is left out of the solve; pandapower returns NaN for it.
 
-### 6.4 Newton-Raphson equations
+### 6.4 Running the load flow (`solver.py`)
 
-With V the vector of complex bus voltages, calculated power and the mismatch are:
+`run_load_flow(net, options)` calls:
 
-```latex
-I = Y_{bus} V, \qquad S_{calc} = V \odot \overline{I}, \qquad \Delta S = S_{calc} - S_{spec}
+```python
+pp.runpp(net, algorithm="nr", init="flat", trafo_model="pi",
+         tolerance_mva=tolerance_mw / base_mva, max_iteration=max_iterations, numba=False)
 ```
 
-The mismatch vector F stacks Re ΔS for all PV and PQ buses, then Im ΔS for PQ buses. The unknowns x are the angles θ of PV and PQ buses, then the magnitudes |V| of PQ buses. The partial derivatives of S, in matrix form:
+- `init="flat"` starts at 1.0 pu and 0° at PQ buses, and at the setpoint and 0° at slack and PV buses.
+- pandapower compares `tolerance_mva` with the per-unit mismatch, so dividing by `base_mva` makes converged mean that the largest bus P or Q mismatch is below `tolerance_mw` (in MW and MVAr).
+- `trafo_model="pi"` is the same as the default "t" model when there is no magnetising branch (`pfe_kw=0`, `i0_percent=0`); the reference snapshots use it too.
+- `numba=False` only silences pandapower's warning that numba is not installed.
 
-```latex
-\frac{\partial S}{\partial \theta} = j\,\mathrm{diag}(V)\,\overline{\left(\mathrm{diag}(I) - Y_{bus}\,\mathrm{diag}(V)\right)}
-```
+The iteration count comes from `net._ppc["iterations"]`, pandapower's internal record. The tests cover the pandapower version pinned in `requirements.txt`.
 
-```latex
-\frac{\partial S}{\partial |V|} = \mathrm{diag}(V)\,\overline{Y_{bus}\,\mathrm{diag}(V / |V|)} + \overline{\mathrm{diag}(I)}\,\mathrm{diag}(V / |V|)
-```
+### 6.5 Not converged
 
-The Jacobian takes rows and columns from these, matching the order of F and x:
-
-```latex
-J = \begin{bmatrix} \mathrm{Re}\,\frac{\partial S}{\partial \theta}[pvpq,\,pvpq] & \mathrm{Re}\,\frac{\partial S}{\partial |V|}[pvpq,\,pq] \\ \mathrm{Im}\,\frac{\partial S}{\partial \theta}[pq,\,pvpq] & \mathrm{Im}\,\frac{\partial S}{\partial |V|}[pq,\,pq] \end{bmatrix}, \qquad J\,\Delta x = -F
-```
-
-Then add Δx to θ (PV and PQ buses) and |V| (PQ buses), and rebuild V = |V|·e^(jθ).
-
-### 6.5 Iteration loop
-
-The solver starts flat: 1.0 pu and 0° at PQ buses, the setpoint and 0° at slack and PV buses. Converged means the largest |F| is below `tolerance_mw / base_mva`.
-
-&#91;embedded content: Newton-Raphson loop · 2 decisions, 2 outcomes\]
-
-Both outcomes produce a result, so a failed solve is reported with its remaining mismatch instead of raising an exception.
-
-Stop early and mark the solve not converged when any of these happen:
-
-- `max_iterations` is reached.
-- The Jacobian is singular (numpy raises `LinAlgError`).
-- Any voltage is NaN or falls below 0.3 pu, which means the iteration is diverging.
-
-A non-converged solve still returns its last voltages, the iteration count, the largest remaining mismatch in MW, and the bus where it occurs. Common causes are a grid asked to carry more than it physically can, or a very low voltage setpoint.
+pandapower stops unconverged only at `max_iterations`. It does not stop early on a singular Jacobian or a diverging voltage, and it writes no results. The solve is then reported as not converged, with the iteration count and a message but no numbers (section 7.3). The last iterate is not a solution and is often far from one: T4 ends with a bus near 0.05 pu. Common causes are a grid asked to carry more than it physically can, or a very low voltage setpoint.
 
 ## 7. Phase 1 results and checks
 
@@ -335,18 +304,21 @@ Every solve returns one `Result` with bus voltages, branch flows, generator outp
 
 ### 7.1 Post-processing (`results.py`)
 
+Every number is read from pandapower's result tables, by id through `net["gridsim_index"]`.
+
 | Quantity | How it is computed |
 | --- | --- |
-| Bus voltage | \|V\| in pu, \|V\| × `nominal_kv` in kV, angle in degrees |
-| Branch-end power | S\_f = V\_f · conj(I\_f) and S\_t = V\_t · conj(I\_t), × `base_mva`; positive from bus into branch |
-| Branch loss | Real part of S\_f + S\_t |
-| Branch-end current | \|S\| in MVA × 1000 / (√3 × actual kV), in A |
-| Loading | max(\|S\_f\|, \|S\_t\|) / `rating_mva` × 100; null when there is no rating |
-| Slack generator | P and Q = calculated bus injection + bus load |
-| PV generator Q | Calculated bus injection Q + bus load Q |
+| Bus voltage | `res_bus` `vm_pu` in pu, `vm_pu` × `nominal_kv` in kV, `va_degree` in degrees |
+| Branch-end power | S\_f and S\_t from `res_line` (`p_from_mw`, `q_from_mvar`, `p_to_mw`, `q_to_mvar`) or `res_trafo` (`p_hv_mw` and so on, from = HV); positive from bus into branch |
+| Branch loss | S\_f + S\_t |
+| Branch-end current | `i_from_ka` and `i_to_ka` (`i_hv_ka`, `i_lv_ka`) × 1000, in A: \|S\| / (√3 × actual kV) |
+| Loading | max(\|S\_f\|, \|S\_t\|) / `rating_mva` × 100; null when there is no rating. pandapower's current-based `loading_percent` is not used |
+| Bus generation | Bus load − the bus's net consumption (`res_bus` `p_mw` and `q_mvar`) |
+| Slack generator | P and Q from its bus generation |
+| PV generator Q | Q from its bus generation |
 | Totals | Generation, load, and losses in MW and MVAr |
 
-On a PV bus, each generator keeps its `p_mw`. On the slack bus, every generator except the first keeps its `p_mw` and the first absorbs the rest. Q is split equally among a bus's generators, with a warning. Power balance must close: total generation − total load − total losses is within the tolerance.
+On a PV bus, each generator keeps its `p_mw`. On the slack bus, every generator except the first keeps its `p_mw` and the first absorbs the rest. Q is split equally among a bus's generators, with a warning. pandapower's own generator results (`res_gen`, `res_ext_grid`) are not used, because on the slack bus they give all the Q to the gens and none to the ext\_grid. Power balance must close: total generation − total load − total losses is within the tolerance.
 
 ### 7.2 Limit checks
 
@@ -368,8 +340,6 @@ The result file stays JSON (`gridsim solve --out result.json`); the UI receives 
 {
   "converged": true,
   "iterations": 4,
-  "max_mismatch_mw": 0.00002,
-  "worst_mismatch_bus": "b4",
   "issues": [{"severity": "warning", "code": "z_pct_unusual", "element": "t1", "message": "..."}],
   "buses": [{"id": "b4", "v_pu": 0.968, "v_kv": 66.8, "angle_deg": -6.1}],
   "branches": [{"id": "lB", "p_from_mw": 40.6, "q_from_mvar": 21.2, "p_to_mw": -40.3,
@@ -377,11 +347,12 @@ The result file stays JSON (`gridsim solve --out result.json`); the UI receives 
   "generators": [{"id": "g1", "p_mw": 40.6, "q_mvar": 21.2}],
   "totals": {"gen_mw": 40.6, "load_mw": 40.0, "loss_mw": 0.6},
   "violations": [{"kind": "voltage_low", "element": "b4", "value": 0.94, "limit": 0.95}],
-  "unchecked": ["t1"]
+  "unchecked": ["t1"],
+  "messages": ["Converged in 4 iterations."]
 }
 ```
 
-The numbers above show the shape only; they are not a solution of the example grid.
+The numbers above show the shape only; they are not a solution of the example grid. When `converged` is false, `buses`, `branches`, `generators`, `violations`, and `unchecked` are empty and `totals` is null; `iterations` and `messages` say where and why the solve stopped.
 
 ### 7.4 Pre-solve validation (`validate.py`)
 
@@ -404,14 +375,14 @@ Connectivity is a breadth-first search from the slack bus over in-service branch
 
 ## 8. Phase 1 testing and validation
 
-Phase 1 is done when its results match pandapower, an open-source load-flow tool, on a fixed set of test grids: voltages within 0.0001 pu, angles within 0.01°, and branch flows within 0.01 MW and MVAr. The same model solved two ways should agree far more closely than this, so a larger gap means a bug. This suite is what makes later breaking changes safe.
+pandapower, an open-source load-flow tool, does the solving (section 6), so the tests check what gridsim adds: the conversion, the post-processing, and the reporting. Results are compared with closed-form solutions and with stored reference snapshots: voltages within 0.0001 pu, angles within 0.01°, and branch flows within 0.01 MW and MVAr. This suite is what makes later breaking changes safe.
 
 ### 8.1 Unit tests
 
-- Per-unit: 230 kV and 100 MVA give a 529 Ω base; a 100 km line at 0.4 Ω/km gives x = 0.0756 pu.
-- Transformer conversion: 10 MVA, 6% Z, X/R 10 on a 100 MVA base gives |z| = 0.6 pu.
-- Ybus: a two-bus line case matches a hand calculation; a transformer with tap 1.05 and no load gives an LV voltage of 1.05 × HV.
-- Solver: a two-bus case converges in six iterations or fewer.
+- Conversion: the first in-service generator on the slack bus becomes the ext\_grid; generators on one bus all take the first in-service setpoint.
+- Tap: a transformer with tap 1.05 and no load gives an LV voltage of 1.05 × HV.
+- Closed form: T1 matches the analytic two-bus solution and converges in six iterations or fewer; `tap_2bus` matches its closed-form solution (`tests/test_reference.py`). These are the checks independent of pandapower.
+- Solver: T4 stops at the iteration limit without raising; a grid with only the slack bus solves.
 - Results: power balance closes, and each branch loss equals the sum of its two end flows.
 
 ### 8.2 Reference grids
@@ -421,29 +392,18 @@ Phase 1 is done when its results match pandapower, an open-source load-flow tool
 | T1: two buses, slack, one line, one load | Smallest case; easy to check by hand |
 | T2: the four-bus example from section 3.3 | Meshed loop plus a transformer |
 | T3: plant grid. 69 kV utility slack, 10 MVA 69/13.8 kV transformer, 13.8 kV generator (PV), 5 MVA 13.8/4.16 kV transformer, loads at 0.85 pf | Radial industrial case at realistic voltages |
-| T4: T2 with loads × 5 | Must fail to converge cleanly, with a mismatch reported and no exception |
+| T4: T2 with loads × 5 | Must fail to converge cleanly: not converged, and no exception |
 | T5 (optional): random meshed grids of 10 to 30 buses | Catches edge cases the hand-built grids miss |
 
 T1 to T3 are stored as SQL scripts, `tests/cases/t1.sql` to `t3.sql`, in the section 5.8 format; tests run each script against the section 5.7 DDL in a temporary `.db` and load it with `load_project`. T4 is derived in code from T2, and T5 is generated in code.
 
-### 8.3 Converting to pandapower
+### 8.3 Reference snapshots
 
-A test helper, `tests/reference/to_pandapower.py`, builds the same grid in pandapower:
-
-| Our component | pandapower call | Notes |
-| --- | --- | --- |
-| Bus | `create_bus(vn_kv=nominal_kv)` | — |
-| Slack generator | `create_ext_grid(vm_pu=v_setpoint_pu)` | — |
-| Other generator | `create_gen(p_mw, vm_pu)` | — |
-| Load | `create_load(p_mw, q_mvar)` | Q from the power factor |
-| Line | `create_line_from_parameters(length_km, r_ohm_per_km, x_ohm_per_km, c_nf_per_km=0, max_i_ka=99)` | No line charging |
-| Transformer | `create_transformer_from_parameters(sn_mva, vn_hv_kv, vn_lv_kv, vk_percent=z_pct, vkr_percent=z_pct/√(1+x_r²), pfe_kw=0, i0_percent=0)` | Tap: `tap_side="hv"`, `tap_neutral=0`, `tap_pos=1`, `tap_step_percent=(1/tap−1)×100`, `tap_changer_type="Ratio"` |
-
-Run pandapower with `runpp(net, trafo_model="pi", tolerance_mva=1e-9)`. The section 6.2 model keeps the series impedance fixed in per-unit on the LV side of the ideal ratio, which is a tap on the HV winding. A pandapower HV-side tap changes only the ratio and matches it exactly. An LV-side tap (`tap_side="lv"`, step (tap−1)×100) gives the same no-load ratio but also scales r and x by tap², because pandapower refers %Z to the tapped voltage. pandapower ignores a tap unless `tap_changer_type` is set. Tap cases are also checked against a closed-form two-bus solution, independent of pandapower.
-
-A script, `tests/reference/generate_expected.py`, writes expected results to `tests/cases/*.expected.json` (expected results stay JSON so they are easy to diff and review). Normal test runs compare against those files, so pandapower is needed only to regenerate them.
+A script, `tests/reference/generate_expected.py`, converts every test grid with `to_pandapower` (section 6.1), runs `runpp(net, trafo_model="pi", tolerance_mva=1e-9)`, and writes the results to `tests/cases/*.expected.json` (expected results stay JSON so they are easy to diff and review). Normal test runs compare against those files. gridsim solves with the same converter, so the files are regression snapshots, not an independent check: they catch any change to the conversion or the post-processing. After a change that should move no number, rerunning the script must give byte-identical files. The independent checks are the closed-form solutions in section 8.1.
 
 ## 9. Phase 1 implementation chunks
+
+Chunks 3 to 5 built gridsim's own per-unit compiler, Ybus builder, and Newton-Raphson solver; they were later replaced by pandapower (section 6). The chunks are kept below as the record of how Phase 1 was built.
 
 Phase 1 splits into eleven chunks; each is small enough for one Claude Code session and ends with passing tests. Dependencies: 0 → 1 → {2, 3}; 2 → 9a; 3 → 4 → 5 → 6 → {7, 8, 9b}; 9b also needs 9a. Chunks 2 and 3 can run in parallel once chunk 1 is done, and chunk 9a can run in parallel with chunks 3 to 6.
 
@@ -536,7 +496,7 @@ The UI is a FastAPI app in `gridsim/ui/` serving a static page of plain HTML, Ja
 - **Spec:** section 7, UI rules above.
 - **Done when:** T2 solved in the UI shows the same numbers as `solve()` (and as `gridsim solve` once chunk 8 is done); T4 shows the NOT CONVERGED banner; TestClient tests cover solve blocked by errors, a converged T2, and a non-converged T4.
 
-**Phase 1 exit gate:** chunks 0 to 9b are merged, all tests pass, and `gridsim solve` on T3 finishes in under one second.
+**Phase 1 exit gate:** chunks 0 to 9b are merged, all tests pass, and `solve()` on T3 finishes in under one second once pandapower is imported. Importing pandapower is a fixed cost of about 2 s per process: each `gridsim solve` pays it, and the UI server pays it once at startup.
 
 ## 10. Phase 1.5: diagram editor
 
@@ -626,7 +586,7 @@ Shapes whose id matches an issue's `element` get a red outline for an error or a
 
 ### 10.10 Save and solve
 
-Save and Solve behave as in chunks 9a and 9b: Solve saves unsaved edits first and solves the saved file, and any edit clears the results. Results are also drawn on the canvas. Each bus shows its voltage in pu and kV, each rated branch shows its loading in %, and elements with a violation turn red, using the CLI's rounding (`DECIMALS`). A non-converged result shows the red NOT CONVERGED banner and draws the canvas labels grey. The 9b results tables stay below the canvas. Leaving the page with unsaved changes, through the Projects link or by closing the tab, brings up the browser's leave-page prompt (`beforeunload`).
+Save and Solve behave as in chunks 9a and 9b: Solve saves unsaved edits first and solves the saved file, and any edit clears the results. Results are also drawn on the canvas. Each bus shows its voltage in pu and kV, each rated branch shows its loading in %, and elements with a violation turn red, using the CLI's rounding (`DECIMALS`). A non-converged result has no numbers: it shows only the red NOT CONVERGED banner, with no tables or canvas labels. The 9b results tables stay below the canvas. Leaving the page with unsaved changes, through the Projects link or by closing the tab, brings up the browser's leave-page prompt (`beforeunload`).
 
 ### 10.11 Manual checklist
 
@@ -642,7 +602,7 @@ TestClient tests cover the server. The canvas is checked by hand in a browser ag
 8. A line between a 230 kV bus and a 69 kV bus is saved, and the line is outlined red (`line_kv_mismatch`).
 9. Deleting a load that is alone on its bus also removes the bus. Disconnecting a load from a shared bus creates a new dot that moves only that load.
 10. Dropping a line's end onto the line's other end is refused, and the dot snaps back.
-11. With every load × 5, Solve shows NOT CONVERGED and grey canvas labels. Any edit clears the labels.
+11. With every load × 5, Solve shows the NOT CONVERGED banner, with no tables or canvas labels. Any edit clears the banner.
 12. Clicking "Projects" with unsaved changes prompts before leaving, and another project can then be opened.
 
 ### 10.12 Phase 1.5 implementation chunks
@@ -694,7 +654,7 @@ Phase 1.5 splits into four chunks, run in order: 10 → 11 → 12 → 13. Each u
 Phase 2 makes the tool answer two questions: is this design feasible, and does it survive the loss of any single element? This is an outline and will be specified in detail when Phase 1 is done.
 
 - **Breakers and islands.** Each component end gets a breaker (open or closed). Before every solve, trace connected islands; solve each energized island on its own, promoting the bus of its largest generator to slack if it has none; report buses with no source as de-energized instead of raising a validation error.
-- **Study cases.** A study copies the compiled `Network`, changes it, solves it, and stores the result under a label. This replaces one-at-a-time manual edits.
+- **Study cases.** A study copies the pandapower net, changes it, solves it, and stores the result under a label. This replaces one-at-a-time manual edits.
 - **Configurable limits.** Adds a post-contingency voltage band (default 0.90 to 1.05 pu) alongside the normal band.
 - **Generator reactive limits.** Optional `rated_mva`, `q_min_mvar`, and `q_max_mvar`, flagged after the solve. Without this check a design can pass while a generator holds voltage with reactive power it cannot produce.
 - **Feasibility check.** If the flat start fails, retry from a DC power-flow starting guess. If that fails, scale all load in steps to find λ\_max, the largest load fraction that solves. Report one verdict: feasible, feasible with violations, not solvable (with λ\_max and the weakest bus), or invalid model.
