@@ -16,7 +16,7 @@ import pandapower as pp
 
 from gridsim.api import Project, load_project
 from gridsim.io import SCHEMA_SQL
-from tests.reference.to_pandapower import to_pandapower
+from gridsim.network import to_pandapower
 
 CASES_DIR = Path(__file__).resolve().parent.parent / "cases"
 DIGITS = 9  # rounding of every stored number, so reruns give byte-identical files
