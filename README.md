@@ -7,6 +7,7 @@ Steady-state power grid load-flow simulator. The specification is [Design.md](De
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+---For Windows--- .venv/Scripts/pip install -r requirements.txt
 .venv/bin/gridsim ui --dir path/to/projects
 ```
 
