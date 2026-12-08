@@ -6,6 +6,29 @@
 // Solve (#results), so stale numbers never show.
 "use strict";
 
+const COMPONENT_DESCRIPTIONS = {
+  generators: {
+    title: "Synchronous Generator (IEEE Std 315)",
+    desc: "Acts as an active power source supplying real power (MW) and regulating node voltage via reactive power limits."
+  },
+  loads: {
+    title: "Power Load (Active / Reactive)",
+    desc: "Represents electrical power consumption drawing active (MW) and reactive (MVAR) power away from the grid node."
+  },
+  transformers: {
+    title: "Power Transformer",
+    desc: "Steps voltage levels up or down between differing nominal kV zones while preserving apparent power transfer."
+  },
+  lines: {
+    title: "Transmission Line",
+    desc: "Conducts power between network buses, modeled by length, series resistance (r), and inductive reactance (x)."
+  },
+  buses: {
+    title: "Electrical Bus Node",
+    desc: "A common electrical junction point connecting transmission branches and equipment, defined by its nominal operating voltage (kV)."
+  }
+};
+
 const PROJECT_NAME = new URLSearchParams(location.search).get("project");
 const PROJECT_URL = `/api/projects/${encodeURIComponent(PROJECT_NAME)}`;
 
@@ -266,8 +289,24 @@ function renderPanel() {
     .map((i) => el("p", { class: i.severity }, i.message));
   if ("" in errors) notes.unshift(el("p", { class: "error" }, errors[""])); // e.g. tap range
   const fields = Object.keys(model.properties).filter((f) => !BUS_REFS.has(f) && !HIDDEN.has(f));
-  const parts = [el("h2", {}, `${model.title} ${selected.id}`), ...notes,
-    el("div", { class: "fields" }, ...fieldItems(selected, model.properties, fields))];
+  
+  const parts = [];
+
+  // Add IEEE Component Description Help Box at the top of the panel
+  const info = COMPONENT_DESCRIPTIONS[list];
+  if (info) {
+    parts.push(el("div", { class: "component-help" },
+      el("strong", {}, info.title),
+      document.createTextNode(info.desc)
+    ));
+  }
+
+  parts.push(
+    el("h2", {}, `${model.title} ${selected.id}`), 
+    ...notes,
+    el("div", { class: "fields" }, ...fieldItems(selected, model.properties, fields))
+  );
+
   if (list === "buses") {
     parts.push(...busAttachments(selected));
   } else {

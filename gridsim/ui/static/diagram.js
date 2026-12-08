@@ -247,28 +247,35 @@ function drawBus(bus, snap) {
 
 function drawGenerator(gen, bus, x, y) {
   return shape("generator", gen, { buses: [bus], merge: bus },
-    svgEl("line", { x1: bus.x, y1: bus.y, x2: x, y2: y + 14, class: "stub" }),
-    svgEl("circle", { cx: x, cy: y, r: 14 }),
-    svgEl("text", { x, y: y + 5, "text-anchor": "middle", class: "symbol" }, "G"),
+    svgEl("line", { x1: bus.x, y1: bus.y, x2: x, y2: y + 12, class: "stub" }),
+    svgEl("circle", { cx: x, cy: y, r: 12, fill: "none", stroke: "currentColor", "stroke-width": "2" }),
+    svgEl("text", { x, y: y + 5, "text-anchor": "middle", class: "symbol", "font-family": "sans-serif", "font-size": "14", "font-weight": "bold", fill: "currentColor" }, "G"),
     svgEl("text", { x: x + 18, y: y - 10 }, gen.name || gen.id));
 }
 
 function drawLoad(load, bus, x, y) {
   return shape("load", load, { buses: [bus], merge: bus },
-    svgEl("line", { x1: bus.x, y1: bus.y, x2: x, y2: y - 8, class: "stub" }),
-    svgEl("polygon", { points: `${x - 12},${y - 8} ${x + 12},${y - 8} ${x},${y + 12}` }),
+    svgEl("line", { x1: bus.x, y1: bus.y, x2: x, y2: y - 13, class: "stub" }),
+    svgEl("polyline", { 
+      points: `${x},${y-13} ${x},${y-10} ${x-8},${y-7} ${x+8},${y-4} ${x-8},${y-1} ${x+8},${y+2} ${x-8},${y+5} ${x+8},${y+8} ${x},${y+10} ${x},${y+13}`,
+      fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linejoin": "round" 
+    }),
     svgEl("text", { x: x + 16, y: y + 14 }, load.name || load.id));
 }
 
 function drawTransformer(tr, hv, lv) {
   const [mx, my] = [(hv.x + lv.x) / 2, (hv.y + lv.y) / 2];
   const length = Math.hypot(lv.x - hv.x, lv.y - hv.y) || 1;
-  const [ux, uy] = [(lv.x - hv.x) / length * 7, (lv.y - hv.y) / length * 7]; // circle offset
+  const angle = Math.atan2(lv.y - hv.y, lv.x - hv.x) * (180 / Math.PI);
+  const [ux, uy] = [(lv.x - hv.x) / length * 9, (lv.y - hv.y) / length * 9]; // edge offset
+  
   return shape("transformer", tr, { buses: hv === lv ? [hv] : [hv, lv], merge: null },
     svgEl("line", { x1: hv.x, y1: hv.y, x2: mx - ux, y2: my - uy, class: "stub" }),
     svgEl("line", { x1: mx + ux, y1: my + uy, x2: lv.x, y2: lv.y, class: "stub" }),
-    svgEl("circle", { cx: mx - ux, cy: my - uy, r: 11 }),
-    svgEl("circle", { cx: mx + ux, cy: my + uy, r: 11 }),
+    svgEl("g", { transform: `translate(${mx}, ${my}) rotate(${angle})` },
+      svgEl("path", { d: "M -9,-2 C -9,-10 -3,-10 -3,-2 C -3,-10 3,-10 3,-2 C 3,-10 9,-10 9,-2", fill: "none", stroke: "currentColor", "stroke-width": "2" }),
+      svgEl("path", { d: "M -9,2 C -9,10 -3,10 -3,2 C -3,10 3,10 3,2 C 3,10 9,10 9,2", fill: "none", stroke: "currentColor", "stroke-width": "2" })
+    ),
     svgEl("text", { x: mx + 20, y: my - 4 }, tr.name || tr.id),
     ...loadingText(tr, mx + 20, my + 10));
 }
