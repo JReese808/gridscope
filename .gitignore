@@ -5,3 +5,4 @@ __pycache__/
 .ruff_cache/
 projects/*.db
 !projects/example_*.db
+!projects/GridScope*.db
