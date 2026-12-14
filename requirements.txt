@@ -9,5 +9,6 @@ pandapower==3.5.5
 pytest==9.1.1
 ruff==0.16.10
 httpx==0.28.1
+matplotlib==3.11.2  # benchmarks/report.py charts
 # The gridsim package itself, editable
 -e .

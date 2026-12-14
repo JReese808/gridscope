@@ -12,6 +12,9 @@ Rules:
   `results.py` (reads the `res_*` tables) import it. None of them touch files, the database,
   or the UI.
 - Do not write our own load-flow math (Ybus, Jacobian, flows); read pandapower's results.
+- `network.py` fills each pandapower table with one batch call (`create_buses`,
+  `create_lines_from_parameters`, ...). Do not go back to one `create_*` call per element: each
+  costs about 1.5 ms, which made conversion 98% of the solve time (`benchmarks/PERFORMANCE.md`).
 - Single-field checks live only in `model.py`; cross-object rules only in `validate.py`.
 - Bus types are derived by pandapower on every solve and never stored.
 - Storage uses the standard-library `sqlite3`, no ORM.

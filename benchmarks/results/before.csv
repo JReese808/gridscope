@@ -1,0 +1,12 @@
+sweep,split,buses,components,validate_ms,convert_ms,load_flow_ms,results_ms,solve_ms,save_ms,load_ms,ui_solve_ms,iterations,reps,python,pandapower,cpu
+buses,1,13,30,0.07,129.34,16.41,0.72,173.69,8.53,2.23,160.69,2,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,38,96,0.14,236.11,14.67,1.84,258.04,7.91,2.56,254.53,3,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,119,314,0.37,600.26,17.14,6.5,653.22,10.04,6.16,668.96,3,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,346,940,1.01,1729.41,20.76,18.28,1772.54,15.2,9.48,1795.99,3,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,1115,3078,3.74,5728.54,32.62,58.71,5829.23,28.1,16.92,6472.96,3,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,3316,9234,12.08,21210.46,104.62,194.16,21525.25,71.72,54.07,21879.5,4,3,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+buses,1,11004,30808,120.84,93608.58,461.73,805.7,94996.85,217.77,168.91,122072.57,5,1,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+components,1,1115,3078,3.84,5643.97,47.53,89.11,5784.28,32.22,20.45,9387.17,3,5,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+components,2,1115,5953,6.74,14040.07,35.1,100.58,14180.97,40.82,31.6,10482.07,3,3,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+components,4,1115,11703,11.15,20817.97,38.75,234.12,21045.52,68.16,54.54,27117.58,3,3,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
+components,8,1115,23203,83.73,82100.95,100.31,1182.75,83467.74,485.97,462.99,187690.91,3,1,3.12.10,3.5.5,"Intel64 Family 6 Model 186 Stepping 3, GenuineIntel, 12 threads"
