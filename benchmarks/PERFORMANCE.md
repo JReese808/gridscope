@@ -3,8 +3,9 @@
 Measured December 14, 2026 on one Windows PC (Intel, 12 threads, Python 3.12.10,
 pandapower 3.5.5). "Before" is the converter as of commit 5e25690; "after" is the batched
 converter. Both runs used the same grids, the same harness, and the same machine, back to
-back. Raw data: [results/before.csv](results/before.csv), [results/after.csv](results/after.csv).
-How to rerun: [README.md](README.md).
+back. Raw data: [results/before.csv](results/before.csv), [results/after.csv](results/after.csv),
+and for the editor and CLI (after only) [results/ui.csv](results/ui.csv), measured in headless
+Chrome 158. How to rerun: [README.md](README.md).
 
 ## Key results
 
@@ -84,20 +85,93 @@ grew, and the new code does too, more gently), so a straight line drawn from sma
 falls short. The rule of thumb: project at most about 3x beyond your largest measured grid,
 then measure.
 
+## In the editor
+
+With the faster solver, the browser editor is now what limits project size. Every project in
+the table below can be opened in the UI (`python -m benchmarks.grids`, then
+`gridsim ui --dir projects`).
+
+| Project | Buses | Components | Open | Each drag step or click | Solve | Of which drawing | Save | CLI solve |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `benchmark_13_buses` | 13 | 30 | 0.10 s | 30 ms* | 0.25 s | 0.03 s | 0.03 s | 4.0 s |
+| `benchmark_119_buses` | 119 | 314 | 0.12 s | 29 ms* | 0.24 s | 0.05 s | 0.04 s | 3.5 s |
+| `benchmark_346_buses` | 346 | 940 | 0.14 s | 40 ms | 0.28 s | 0.09 s | 0.06 s | 3.8 s |
+| `benchmark_1115_buses` | 1,115 | 3,078 | 0.26 s | 130 ms | 0.76 s | 0.33 s | 0.28 s | 4.9 s |
+| `benchmark_3316_buses` | 3,316 | 9,234 | 0.80 s | 473 ms | 1.8 s | 1.2 s | 1.1 s | 4.2 s |
+| `benchmark_11004_buses` | 11,004 | 30,808 | 2.8 s | 1,474 ms | 6.9 s | 5.1 s | 2.8 s | 6.5 s |
+| `benchmark_1115_buses_x2` | 1,115 | 5,953 | 0.59 s | 203 ms | 1.0 s | 0.75 s | 0.38 s | 4.1 s |
+| `benchmark_1115_buses_x4` | 1,115 | 11,703 | 0.81 s | 368 ms | 1.6 s | 1.1 s | 0.87 s | 4.0 s |
+| `benchmark_1115_buses_x8` | 1,115 | 23,203 | 1.5 s | 700 ms | 3.5 s | 2.4 s | 1.4 s | 4.7 s |
+
+\* About two screen frames, the smallest time this test can measure: these redraws are
+effectively instant.
+
+"Solve" is the Solve button until the results are on screen. "Of which drawing" is the
+browser's share: putting result labels on the canvas and building the results tables. Each
+action is timed until the next frame is painted.
+
+![Editor actions and the CLI vs project size](charts/ui_actions.png)
+
+![Canvas redraw time vs project size](charts/ui_redraw.png)
+
+What this shows:
+- **Up to about 350 buses (1,000 components), everything feels instant.** Opening, solving, and
+  saving take under 0.3 s, and dragging redraws within a frame or two.
+- **Dragging is the first thing to lag.** The editor rebuilds the whole diagram on every pointer
+  move while you drag, and on every click. That costs about 0.03 ms per bus or component, so it
+  crosses 100 ms (visible lag) at about 850 buses. At 1,115 buses dragging updates about 8 times
+  a second; at 3,316 buses about twice a second.
+- **Components cost as much as buses.** At a fixed 1,115 buses, 8 times the components makes a
+  redraw 5x slower and Solve 4.6x slower. Every load, generator, and line is drawn and listed.
+- **Solve in the editor is now mostly drawing, not solving.** At 11,004 buses, 5.1 of the
+  6.9 s is the browser redrawing the diagram with result labels and building the result
+  tables; the page ends up with about 500,000 elements. The solver and server take about 2 s.
+- **Above about 3,000 buses the editor is impractical:** each click or drag step takes 0.5 to
+  1.5 s.
+
+## When the editor is too slow: the CLI
+
+The CLI solves the same `.db` project file without drawing anything:
+
+```sh
+gridsim check projects/benchmark_11004_buses.db                       # validation issues only
+gridsim solve projects/benchmark_11004_buses.db > results.txt         # result tables as text
+gridsim solve projects/benchmark_11004_buses.db --out result.json     # also every number as JSON
+```
+
+The CLI never lags, but every run starts by importing pandapower, which takes about 3.6 s.
+After that the solve itself is as fast as in the editor. So:
+- **Below about 10,000 buses, the editor's Solve is faster** (0.25 to 1.8 s against about 4 s),
+  because the UI server imports pandapower once at startup.
+- **At about 11,000 buses they're even** (6.5 s CLI, 6.9 s editor).
+- **Use the CLI** for grids too big to edit by dragging, for scripted or repeated runs, and to
+  save results to files. For large grids, send the output to a file as above: printing tens
+  of thousands of rows to a terminal is slow.
+
+The input file is the same project `.db` the editor saves: a SQLite database with one table
+per kind of element (`project`, `bus`, `generator`, `load`, `line`, `transformer`; columns in
+Design.md section 5.7). You can write one without the editor:
+- **as a SQL script** of `INSERT` statements (Design.md section 5.8; examples in
+  `tests/cases/*.sql`), loaded into a new `.db` together with gridsim's schema;
+- **from Python** with `gridsim.api` (`Project`, `Bus`, ..., `save_project`), as
+  [grids.py](grids.py) does.
+
 ## Tradeoffs and limits
 
 - **The fix itself:** no new dependencies, and the conversion rules are unchanged. The
   converter now builds lists of values per column instead of one call per element, which is a
-  little denser to read. matplotlib was added to the dev tools, for these charts only.
+  little denser to read. matplotlib and playwright were added to the dev tools, for these
+  benchmarks only.
 - **Small grids barely changed** (13 buses: 0.17 s to 0.15 s), because the fixed setup cost
   dominates there. Caching an empty pandapower network would remove about 70 ms from every
   solve. That would be the next step if small-grid speed matters.
 - **Large grids** would next benefit from reading results in bulk in `results.py`.
-- **The editor is now the practical limit, not the solver.** The canvas is a fixed
-  2400 x 1600 px with no zoom. Buses without a saved position are placed 6 per row, so about
-  the 61st lands off the canvas, and hand-placed diagrams stop being readable at around 100 to
-  150 buses. The demo projects show both sides (see [README.md](README.md)): 119 buses fits;
-  1,115 buses is crowded but solves in about 0.3 s.
+- **The editor is now the practical limit, not the solver** (see "In the editor"). Its
+  canvas is a fixed 2400 x 1600 px with no zoom: buses without a saved position are placed 6
+  per row, so about the 61st lands off the canvas, and hand-placed diagrams stop being readable
+  at around 100 to 150 buses. If the editor needs to handle bigger grids, the next steps would
+  be to redraw only what moved during a drag, and to show the result tables collapsed or a page
+  at a time.
 - **Measurement noise:** each point is the median of 5 runs (3 for larger grids, 1 for the
   largest). The single-run "before" points vary by up to 2.3x between the library and UI
   measurements, so treat the largest "before" numbers as approximate. The before-and-after

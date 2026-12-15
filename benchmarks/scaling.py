@@ -19,7 +19,7 @@ from pathlib import Path
 import pandapower as pp
 from fastapi.testclient import TestClient
 
-from benchmarks.grids import lattice_grid
+from benchmarks.grids import SIZES, SPLITS, lattice_grid
 from gridsim.api import load_project, save_project
 from gridsim.network import to_pandapower
 from gridsim.results import build_result
@@ -27,8 +27,6 @@ from gridsim.solver import SolveOptions, run_load_flow
 from gridsim.ui.server import create_app
 from gridsim.validate import validate
 
-SIZES = (10, 30, 100, 300, 1000, 3000, 10000)  # "buses" sweep, approximate bus counts
-SPLITS = (1, 2, 4, 8)  # "components" sweep, at 1000 buses
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 STAGES = ("validate", "convert", "load_flow", "results")  # api.solve, in order
 

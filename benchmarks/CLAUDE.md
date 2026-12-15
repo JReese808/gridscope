@@ -11,9 +11,10 @@ projects are written to `projects/`, where `.gitignore` keeps them out of git).
 
 | File | Purpose |
 | --- | --- |
-| `grids.py` | `lattice_grid(n_buses, split)`: a 138 kV lattice that grows without getting harder to solve. `python -m benchmarks.grids` writes demo projects for the UI |
+| `grids.py` | `lattice_grid(n_buses, split)`: a 138 kV lattice that grows without getting harder to solve. `python -m benchmarks.grids` writes the demo projects (the size ladder) for the UI |
 | `scaling.py` | `python -m benchmarks.scaling <label>`: runs both sweeps, writes `results/<label>.csv` |
 | `report.py` | `python -m benchmarks.report before after`: writes `charts/*.png`, prints markdown tables, the fit, and the projection check |
+| `ui_timing.py` | `python -m benchmarks.ui_timing`: writes the demo projects, times the editor in a headless browser and `gridsim solve`, writes `results/ui.csv` and `charts/ui_*.png` |
 
 Rules:
 - Time the stages of `gridsim.api.solve` separately (validate, convert, load flow, results);
@@ -23,3 +24,5 @@ Rules:
 - `split` must keep the power flow unchanged (same voltages to rounding); it only adds
   components.
 - Compare labels only when they were run on the same machine, ideally back to back.
+- `ui_timing.py` calls the editor's own globals (`drawDiagram`, `solve`, `save`, `render`,
+  `renderResults`, `lastResult`) in the page. Renaming them in `gridsim/ui/static/` breaks it.

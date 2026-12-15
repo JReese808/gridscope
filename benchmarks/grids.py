@@ -11,7 +11,8 @@ from gridsim.api import Bus, Generator, Line, Load, Project, Transformer, save_p
 
 CANVAS = (2400, 1600)  # px, the editor's fixed SVG canvas (gridsim/ui/static/editor.html)
 MARGIN = 100  # px left around the lattice for generator and load symbols
-DEMO_SIZES = (100, 1000)
+SIZES = (10, 30, 100, 300, 1000, 3000, 10000)  # approximate bus counts of the size ladder
+SPLITS = (1, 2, 4, 8)  # component multipliers, applied to the 1000-bus grid
 PROJECTS_DIR = Path(__file__).resolve().parent.parent / "projects"
 
 
@@ -76,19 +77,40 @@ def lattice_grid(n_buses: int, split: int = 1) -> Project:
                                             lv_bus=mv.id, rating_mva=10, z_pct=8, x_r=10))
             add_load(mv.id, 3, 0.9)
 
-    return Project(name=f"Benchmark lattice, {len(buses)} buses", buses=buses,
-                   generators=generators, loads=loads, lines=lines, transformers=transformers)
+    name = f"Benchmark lattice, {len(buses)} buses"
+    if split > 1:
+        name += f", loads and lines split {split} ways"
+    return Project(name=name, buses=buses, generators=generators, loads=loads, lines=lines,
+                   transformers=transformers)
+
+
+def project_ladder() -> list[tuple[str, Project]]:
+    """(file stem, project) for every size, then the 1000-bus grid with more components."""
+    ladder = [(n, 1) for n in SIZES] + [(1000, k) for k in SPLITS[1:]]
+    out = []
+    for n, split in ladder:
+        project = lattice_grid(n, split)
+        stem = f"benchmark_{len(project.buses)}_buses" + (f"_x{split}" if split > 1 else "")
+        out.append((stem, project))
+    return out
+
+
+def write_projects() -> list[tuple[str, Project, Path]]:
+    """Save the ladder into projects/: (file stem, project, path) for each."""
+    written = []
+    for stem, project in project_ladder():
+        errors = [i.message for i in validate(project) if i.severity == "error"]
+        if errors:
+            raise SystemExit(f"{stem}: {errors[:3]}")
+        path = PROJECTS_DIR / f"{stem}.db"
+        path.unlink(missing_ok=True)
+        save_project(project, path)
+        written.append((stem, project, path))
+    return written
 
 
 def main() -> None:
-    for n in DEMO_SIZES:
-        project = lattice_grid(n)
-        errors = [i.message for i in validate(project) if i.severity == "error"]
-        if errors:
-            raise SystemExit(f"{n} buses: {errors[:3]}")
-        path = PROJECTS_DIR / f"benchmark_{len(project.buses)}_buses.db"
-        path.unlink(missing_ok=True)
-        save_project(project, path)
+    for _, _, path in write_projects():
         print(f"wrote {path}")
 
 
